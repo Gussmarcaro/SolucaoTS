@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
+import { abrir, descartar, guardar } from '@/infrastructure/armazenamento/arquivos';
 import { tenantObrigatorio } from '@/shared/contexto';
 import type { IUsuarioRepository } from '@/application/usuario/IUsuarioRepository';
 import type {
@@ -236,16 +237,20 @@ export class PrismaUsuarioRepository implements IUsuarioRepository {
   // ---- Foto ----
 
   async salvarFoto(id: string, foto: { conteudo: Buffer; tipo: string }): Promise<void> {
+    const antiga = await prisma.usuario.findUnique({ where: { id }, select: { fotoArquivoChave: true } });
+    const g = await guardar('fotos', foto.conteudo, foto.tipo);
     await prisma.usuario.update({
       where: { id },
       data: {
-        fotoArquivo: foto.conteudo,
+        fotoArquivo: g.bytes,
+        fotoArquivoChave: g.chave,
         fotoArquivoTipo: foto.tipo,
         fotoArquivoTamanho: foto.conteudo.length,
         fotoAtualizadaEm: new Date(),
       },
       select: { id: true },
     });
+    await descartar(antiga?.fotoArquivoChave);
   }
 
   /**
@@ -259,26 +264,30 @@ export class PrismaUsuarioRepository implements IUsuarioRepository {
   async obterFoto(id: string): Promise<{ conteudo: Buffer; tipo: string; versao: string } | null> {
     const row = await prisma.usuario.findUnique({
       where: { id },
-      select: { fotoArquivo: true, fotoArquivoTipo: true, fotoAtualizadaEm: true },
+      select: { fotoArquivo: true, fotoArquivoChave: true, fotoArquivoTipo: true, fotoAtualizadaEm: true },
     });
-    if (!row?.fotoArquivo) return null;
+    const conteudo = row ? await abrir(row.fotoArquivo, row.fotoArquivoChave) : null;
+    if (!row || !conteudo) return null;
     return {
-      conteudo: Buffer.from(row.fotoArquivo),
+      conteudo,
       tipo: row.fotoArquivoTipo ?? 'image/jpeg',
       versao: String(row.fotoAtualizadaEm?.getTime() ?? 0),
     };
   }
 
   async removerFoto(id: string): Promise<void> {
+    const antiga = await prisma.usuario.findUnique({ where: { id }, select: { fotoArquivoChave: true } });
     await prisma.usuario.update({
       where: { id },
       data: {
         fotoArquivo: null,
+        fotoArquivoChave: null,
         fotoArquivoTipo: null,
         fotoArquivoTamanho: null,
         fotoAtualizadaEm: null,
       },
       select: { id: true },
     });
+    await descartar(antiga?.fotoArquivoChave);
   }
 }

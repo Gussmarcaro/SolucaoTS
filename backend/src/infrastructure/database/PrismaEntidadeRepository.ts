@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
+import { abrir, descartar, guardar } from '@/infrastructure/armazenamento/arquivos';
 import { tenantObrigatorio } from '@/shared/contexto';
 import type { IEntidadeRepository } from '@/application/entidade/IEntidadeRepository';
 import type {
@@ -81,47 +82,57 @@ export class PrismaEntidadeRepository implements IEntidadeRepository {
     return prisma.entidadeBeneficiaria.update({ where: { id }, data: { ativo }, select: selecao });
   }
 
-  salvarEstatuto(
+  async salvarEstatuto(
     id: string,
     arquivo: ArquivoEstatuto,
     dataAlteracao?: Date,
   ): Promise<EntidadeBeneficiaria> {
-    return prisma.entidadeBeneficiaria.update({
+    const antigo = await prisma.entidadeBeneficiaria.findUnique({ where: { id }, select: { estatutoArquivoChave: true } });
+    const g = await guardar('entidades', arquivo.conteudo, 'application/pdf');
+    const r = await prisma.entidadeBeneficiaria.update({
       where: { id },
       data: {
-        estatutoArquivo: arquivo.conteudo,
+        estatutoArquivo: g.bytes,
+        estatutoArquivoChave: g.chave,
         estatutoArquivoNome: arquivo.nome,
         estatutoArquivoTamanho: arquivo.tamanho,
         ...(dataAlteracao ? { estatutoDataAlteracao: dataAlteracao } : {}),
       },
       select: selecao,
     });
+    await descartar(antigo?.estatutoArquivoChave);
+    return r;
   }
 
   async obterEstatuto(id: string): Promise<ArquivoEstatuto | null> {
     const row = await prisma.entidadeBeneficiaria.findUnique({
       where: { id },
-      select: { estatutoArquivo: true, estatutoArquivoNome: true, estatutoArquivoTamanho: true },
+      select: { estatutoArquivo: true, estatutoArquivoChave: true, estatutoArquivoNome: true, estatutoArquivoTamanho: true },
     });
-    if (!row?.estatutoArquivo) return null;
+    const conteudo = row ? await abrir(row.estatutoArquivo, row.estatutoArquivoChave) : null;
+    if (!row || !conteudo) return null;
     return {
-      conteudo: Buffer.from(row.estatutoArquivo),
+      conteudo,
       nome: row.estatutoArquivoNome ?? 'estatuto.pdf',
-      tamanho: row.estatutoArquivoTamanho ?? row.estatutoArquivo.length,
+      tamanho: row.estatutoArquivoTamanho ?? conteudo.length,
     };
   }
 
-  removerEstatuto(id: string, dataAlteracao?: Date): Promise<EntidadeBeneficiaria> {
-    return prisma.entidadeBeneficiaria.update({
+  async removerEstatuto(id: string, dataAlteracao?: Date): Promise<EntidadeBeneficiaria> {
+    const antigo = await prisma.entidadeBeneficiaria.findUnique({ where: { id }, select: { estatutoArquivoChave: true } });
+    const r = await prisma.entidadeBeneficiaria.update({
       where: { id },
       data: {
         estatutoArquivo: null,
+        estatutoArquivoChave: null,
         estatutoArquivoNome: null,
         estatutoArquivoTamanho: null,
         ...(dataAlteracao ? { estatutoDataAlteracao: dataAlteracao } : {}),
       },
       select: selecao,
     });
+    await descartar(antigo?.estatutoArquivoChave);
+    return r;
   }
 
   async listar({

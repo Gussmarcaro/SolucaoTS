@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
+import { abrir, descartar, guardar } from '@/infrastructure/armazenamento/arquivos';
 import { NotFoundError } from '@/shared/errors';
 import { paraDataISO } from '@/shared/datas';
 import type { IEntidadeComplementosRepository } from '@/application/entidadeComplementos/IEntidadeComplementosRepository';
@@ -202,12 +203,14 @@ export class PrismaEntidadeComplementosRepository implements IEntidadeComplement
   }
 
   async criarAtaDiretoria(entidadeId: string, arquivo: ArquivoPdf): Promise<AtaDiretoriaArquivo> {
+    const g = await guardar('atas', arquivo.conteudo, 'application/pdf');
     return prisma.ataDiretoriaArquivo.create({
       data: {
         entidadeBeneficiariaId: entidadeId,
         arquivoNome: arquivo.nome,
         arquivoTamanho: arquivo.tamanho,
-        arquivo: arquivo.conteudo,
+        arquivo: g.bytes,
+        arquivoChave: g.chave,
       },
       select: selecaoAta,
     });
@@ -216,11 +219,12 @@ export class PrismaEntidadeComplementosRepository implements IEntidadeComplement
   async obterAtaDiretoria(entidadeId: string, id: string): Promise<ArquivoPdf | null> {
     const row = await prisma.ataDiretoriaArquivo.findFirst({
       where: { id, entidadeBeneficiariaId: entidadeId },
-      select: { arquivo: true, arquivoNome: true, arquivoTamanho: true },
+      select: { arquivo: true, arquivoChave: true, arquivoNome: true, arquivoTamanho: true },
     });
-    if (!row) return null;
+    const conteudo = row ? await abrir(row.arquivo, row.arquivoChave) : null;
+    if (!row || !conteudo) return null;
     return {
-      conteudo: Buffer.from(row.arquivo),
+      conteudo,
       nome: row.arquivoNome,
       tamanho: row.arquivoTamanho,
     };
@@ -295,37 +299,45 @@ export class PrismaEntidadeComplementosRepository implements IEntidadeComplement
     id: string,
     arquivo: ArquivoPdf,
   ): Promise<MembroConselho> {
+    const antigo = await prisma.membroConselho.findFirst({ where: { id, entidadeBeneficiariaId: entidadeId }, select: { ataArquivoChave: true } });
+    if (!antigo) throw new NotFoundError('Membro do conselho não encontrado.');
+    const g = await guardar('atas', arquivo.conteudo, 'application/pdf');
     const { count } = await prisma.membroConselho.updateMany({
       where: { id, entidadeBeneficiariaId: entidadeId },
       data: {
-        ataArquivo: arquivo.conteudo,
+        ataArquivo: g.bytes,
+        ataArquivoChave: g.chave,
         ataArquivoNome: arquivo.nome,
         ataArquivoTamanho: arquivo.tamanho,
       },
     });
     if (!count) throw new NotFoundError('Membro do conselho não encontrado.');
+    await descartar(antigo.ataArquivoChave);
     return this.umMembroConselho(entidadeId, id);
   }
 
   async obterAtaConselho(entidadeId: string, id: string): Promise<ArquivoPdf | null> {
     const row = await prisma.membroConselho.findFirst({
       where: { id, entidadeBeneficiariaId: entidadeId },
-      select: { ataArquivo: true, ataArquivoNome: true, ataArquivoTamanho: true },
+      select: { ataArquivo: true, ataArquivoChave: true, ataArquivoNome: true, ataArquivoTamanho: true },
     });
-    if (!row?.ataArquivo) return null;
+    const conteudo = row ? await abrir(row.ataArquivo, row.ataArquivoChave) : null;
+    if (!row || !conteudo) return null;
     return {
-      conteudo: Buffer.from(row.ataArquivo),
+      conteudo,
       nome: row.ataArquivoNome ?? 'ata-nomeacao.pdf',
-      tamanho: row.ataArquivoTamanho ?? row.ataArquivo.length,
+      tamanho: row.ataArquivoTamanho ?? conteudo.length,
     };
   }
 
   async removerAtaConselho(entidadeId: string, id: string): Promise<MembroConselho> {
+    const antigo = await prisma.membroConselho.findFirst({ where: { id, entidadeBeneficiariaId: entidadeId }, select: { ataArquivoChave: true } });
     const { count } = await prisma.membroConselho.updateMany({
       where: { id, entidadeBeneficiariaId: entidadeId },
-      data: { ataArquivo: null, ataArquivoNome: null, ataArquivoTamanho: null },
+      data: { ataArquivo: null, ataArquivoChave: null, ataArquivoNome: null, ataArquivoTamanho: null },
     });
     if (!count) throw new NotFoundError('Membro do conselho não encontrado.');
+    await descartar(antigo?.ataArquivoChave);
     return this.umMembroConselho(entidadeId, id);
   }
 
@@ -421,28 +433,33 @@ export class PrismaEntidadeComplementosRepository implements IEntidadeComplement
     arquivo: ArquivoPdf,
   ): Promise<DocumentoRegularidade> {
     const atual = await this.umDocumento(entidadeId, id);
+    const antigo = await prisma.documentoRegularidade.findFirst({ where: { id, entidadeBeneficiariaId: entidadeId }, select: { arquivoChave: true } });
+    const g = await guardar('certidoes', arquivo.conteudo, 'application/pdf');
     await prisma.documentoRegularidade.updateMany({
       where: { id, entidadeBeneficiariaId: entidadeId },
       data: {
-        arquivo: arquivo.conteudo,
+        arquivo: g.bytes,
+        arquivoChave: g.chave,
         arquivoTamanho: arquivo.tamanho,
         // O nome digitado prevalece; sem ele, usa o nome do próprio arquivo.
         arquivoNome: atual.arquivoNome ?? arquivo.nome,
       },
     });
+    await descartar(antigo?.arquivoChave);
     return this.umDocumento(entidadeId, id);
   }
 
   async obterArquivoDocumento(entidadeId: string, id: string): Promise<ArquivoPdf | null> {
     const row = await prisma.documentoRegularidade.findFirst({
       where: { id, entidadeBeneficiariaId: entidadeId },
-      select: { arquivo: true, arquivoNome: true, arquivoTamanho: true },
+      select: { arquivo: true, arquivoChave: true, arquivoNome: true, arquivoTamanho: true },
     });
-    if (!row?.arquivo) return null;
+    const conteudo = row ? await abrir(row.arquivo, row.arquivoChave) : null;
+    if (!row || !conteudo) return null;
     return {
-      conteudo: Buffer.from(row.arquivo),
+      conteudo,
       nome: row.arquivoNome ?? 'documento.pdf',
-      tamanho: row.arquivoTamanho ?? row.arquivo.length,
+      tamanho: row.arquivoTamanho ?? conteudo.length,
     };
   }
 
@@ -450,11 +467,13 @@ export class PrismaEntidadeComplementosRepository implements IEntidadeComplement
     entidadeId: string,
     id: string,
   ): Promise<DocumentoRegularidade> {
+    const antigo = await prisma.documentoRegularidade.findFirst({ where: { id, entidadeBeneficiariaId: entidadeId }, select: { arquivoChave: true } });
     const { count } = await prisma.documentoRegularidade.updateMany({
       where: { id, entidadeBeneficiariaId: entidadeId },
-      data: { arquivo: null, arquivoTamanho: null },
+      data: { arquivo: null, arquivoChave: null, arquivoTamanho: null },
     });
     if (!count) throw new NotFoundError('Documento não encontrado.');
+    await descartar(antigo?.arquivoChave);
     return this.umDocumento(entidadeId, id);
   }
 }

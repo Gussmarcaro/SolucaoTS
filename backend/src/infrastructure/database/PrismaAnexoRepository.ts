@@ -1,4 +1,5 @@
 import { prisma } from './prisma';
+import { abrir, descartar, guardar } from '@/infrastructure/armazenamento/arquivos';
 import type { IAnexoRepository } from '@/application/anexo/IAnexoRepository';
 import type { Anexo, ArquivoAnexo, DonoAnexo, TipoAnexo } from '@/core/anexo/Anexo';
 
@@ -39,13 +40,15 @@ export class PrismaAnexoRepository implements IAnexoRepository {
     tipo: TipoAnexo,
     arquivo: ArquivoAnexo,
   ): Promise<Anexo> {
+    const g = await guardar('anexos', arquivo.conteudo, 'application/pdf');
     const row = await prisma.anexo.create({
       data: {
         ...onde(dono, donoId),
         tipo,
         nome: arquivo.nome,
         tamanho: arquivo.tamanho,
-        conteudo: arquivo.conteudo,
+        conteudo: g.bytes,
+        chave: g.chave,
       },
       select: selecao,
     });
@@ -68,17 +71,16 @@ export class PrismaAnexoRepository implements IAnexoRepository {
     // lançamento simplesmente "não existe".
     const row = await prisma.anexo.findFirst({
       where: { id: anexoId, ...onde(dono, donoId) },
-      select: { nome: true, tamanho: true, conteudo: true },
+      select: { nome: true, tamanho: true, conteudo: true, chave: true },
     });
     if (!row) return null;
-    return {
-      nome: row.nome,
-      tamanho: row.tamanho,
-      conteudo: Buffer.from(row.conteudo),
-    };
+    const conteudo = await abrir(row.conteudo, row.chave);
+    if (!conteudo) return null;
+    return { nome: row.nome, tamanho: row.tamanho, conteudo };
   }
 
   async excluir(anexoId: string): Promise<void> {
-    await prisma.anexo.delete({ where: { id: anexoId } });
+    const r = await prisma.anexo.delete({ where: { id: anexoId }, select: { chave: true } });
+    await descartar(r.chave);
   }
 }

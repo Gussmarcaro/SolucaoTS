@@ -343,6 +343,7 @@ model Usuario {
   // nada que o navegador observe, e ele continuaria exibindo a antiga do cache
   // até alguém limpá-lo.
   fotoArquivo        Bytes?
+  fotoArquivoChave   String? // chave do arquivo no R2 (armazenamento/arquivos.ts); com ela, fotoArquivo fica nulo
   fotoArquivoTipo    String?   @db.VarChar(40) // MIME, para devolver no download
   fotoArquivoTamanho Int? // bytes, para exibir sem carregar o conteúdo
   fotoAtualizadaEm   DateTime?
@@ -622,6 +623,7 @@ model EntidadeBeneficiaria {
   // `estatutoArquivo` NUNCA entra no select padrão nem na trilha de auditoria:
   // é o único campo do schema que pode ter megabytes.
   estatutoArquivo        Bytes?
+  estatutoArquivoChave   String? // chave do arquivo no R2 (armazenamento/arquivos.ts); com ela, estatutoArquivo fica nulo
   estatutoArquivoNome    String?
   estatutoArquivoTamanho Int? // bytes, para exibir sem carregar o conteúdo
   estatutoDataInicial    DateTime? @db.Date
@@ -734,7 +736,8 @@ model AtaDiretoriaArquivo {
   entidadeBeneficiariaId String   @db.Uuid
   arquivoNome            String
   arquivoTamanho         Int
-  arquivo                Bytes // fora do select padrão e da auditoria
+  arquivo                Bytes? // fora do select padrão e da auditoria
+  arquivoChave           String? // chave do arquivo no R2 (armazenamento/arquivos.ts); com ela, arquivo fica nulo
   criadoPor              String?  @db.Uuid
   criadoEm               DateTime @default(now())
 
@@ -770,6 +773,7 @@ model MembroConselho {
   ataDataRegistro   DateTime? @db.Date
   ataLocalRegistro  String?
   ataArquivo        Bytes? // fora do select padrão e da auditoria
+  ataArquivoChave   String? // chave do arquivo no R2 (armazenamento/arquivos.ts); com ela, ataArquivo fica nulo
   ataArquivoNome    String?
   ataArquivoTamanho Int?
 
@@ -790,6 +794,7 @@ model DocumentoRegularidade {
 
   arquivoNome    String? // nome exibido; vem do arquivo quando não informado
   arquivo        Bytes? // fora do select padrão e da auditoria
+  arquivoChave   String? // chave do arquivo no R2 (armazenamento/arquivos.ts); com ela, arquivo fica nulo
   arquivoTamanho Int?
 
   dataGeracao    DateTime? @db.Date
@@ -871,6 +876,7 @@ model Ajuste {
   // EntidadeBeneficiaria: `termoCienciaArquivo` fica fora do select padrão e da
   // trilha de auditoria.
   termoCienciaArquivo        Bytes?
+  termoCienciaArquivoChave   String? // chave do arquivo no R2 (armazenamento/arquivos.ts); com ela, termoCienciaArquivo fica nulo
   termoCienciaArquivoNome    String?
   termoCienciaArquivoTamanho Int?
 
@@ -879,6 +885,7 @@ model Ajuste {
   // seu lugar na tela. Uma tabela genérica só se paga quando o usuário puder
   // criar tipos novos, e aqui ele não pode — quem define são os manuais.
   ajusteAssinadoArquivo        Bytes?
+  ajusteAssinadoArquivoChave   String? // chave do arquivo no R2 (armazenamento/arquivos.ts); com ela, ajusteAssinadoArquivo fica nulo
   ajusteAssinadoArquivoNome    String?
   ajusteAssinadoArquivoTamanho Int?
 
@@ -1546,6 +1553,7 @@ model DocumentoFiscal {
   // listagem traria megabytes por linha, e o diff da trilha gravaria o PDF
   // inteiro a cada alteração.
   arquivo           Bytes?
+  arquivoChave      String? // chave do arquivo no R2 (armazenamento/arquivos.ts); com ela, arquivo fica nulo
   arquivoNome       String?
   arquivoTamanho    Int?
   arquivoEnviadoEm  DateTime?
@@ -1784,7 +1792,8 @@ model Anexo {
   pagamentoId       String?   @db.Uuid
   nome              String
   tamanho           Int
-  conteudo          Bytes
+  conteudo          Bytes?
+  chave             String? // chave do arquivo no R2 (armazenamento/arquivos.ts); com ela, conteudo fica nulo
   enviadoEm         DateTime  @default(now())
   criadoPor         String?   @db.Uuid
 

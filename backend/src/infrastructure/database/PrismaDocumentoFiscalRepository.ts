@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
+import { abrir, descartar, guardar } from '@/infrastructure/armazenamento/arquivos';
 import { buscaDocumentoFiscal } from './buscaTexto';
 import { normalizarTexto } from '@/shared/normalizar';
 import { apenasDigitos } from '@/shared/validators/documento';
@@ -313,18 +314,22 @@ export class PrismaDocumentoFiscalRepository implements IDocumentoFiscalReposito
    * nome sem conteúdo faria a tela oferecer um download que devolve 404.
    */
   async salvarArquivo(id: string, arquivo: ArquivoPdf | null): Promise<DocumentoFiscal> {
+    const antigo = await prisma.documentoFiscal.findUnique({ where: { id }, select: { arquivoChave: true } });
+    const g = arquivo ? await guardar('notas', arquivo.conteudo, 'application/pdf') : null;
     const row = await prisma.documentoFiscal.update({
       where: { id },
-      data: arquivo
+      data: arquivo && g
         ? {
-            arquivo: arquivo.conteudo,
+            arquivo: g.bytes,
+            arquivoChave: g.chave,
             arquivoNome: arquivo.nome,
             arquivoTamanho: arquivo.tamanho,
             arquivoEnviadoEm: new Date(),
           }
-        : { arquivo: null, arquivoNome: null, arquivoTamanho: null, arquivoEnviadoEm: null },
+        : { arquivo: null, arquivoChave: null, arquivoNome: null, arquivoTamanho: null, arquivoEnviadoEm: null },
       select: selecao,
     });
+    await descartar(antigo?.arquivoChave);
     return toDomain(row);
   }
 
@@ -332,13 +337,15 @@ export class PrismaDocumentoFiscalRepository implements IDocumentoFiscalReposito
   async obterArquivo(id: string): Promise<ArquivoPdf | null> {
     const row = await prisma.documentoFiscal.findUnique({
       where: { id },
-      select: { arquivo: true, arquivoNome: true, arquivoTamanho: true },
+      select: { arquivo: true, arquivoChave: true, arquivoNome: true, arquivoTamanho: true },
     });
-    if (!row?.arquivo || !row.arquivoNome) return null;
+    if (!row?.arquivoNome) return null;
+    const conteudo = await abrir(row.arquivo, row.arquivoChave);
+    if (!conteudo) return null;
     return {
       nome: row.arquivoNome,
-      tamanho: row.arquivoTamanho ?? row.arquivo.length,
-      conteudo: Buffer.from(row.arquivo),
+      tamanho: row.arquivoTamanho ?? conteudo.length,
+      conteudo,
     };
   }
 

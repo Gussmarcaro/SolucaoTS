@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
+import { abrir, descartar, guardar } from '@/infrastructure/armazenamento/arquivos';
 import { valorGlobalEfetivo } from '@/core/planoAplicacao/totalDoPlano';
 import { tenantObrigatorio } from '@/shared/contexto';
 import type { IAjusteRepository } from '@/application/ajuste/IAjusteRepository';
@@ -224,15 +225,17 @@ function toData(dados: DadosAjuste) {
  * `TipoDocumentoAjuste`, então acrescentar um terceiro anexo é uma linha aqui e
  * uma no enum — nenhuma regra, nenhuma rota e nenhuma tela a mais.
  */
-const COLUNAS: Record<TipoDocumentoAjuste, { arquivo: string; nome: string; tamanho: string; padrao: string }> = {
+const COLUNAS: Record<TipoDocumentoAjuste, { arquivo: string; chave: string; nome: string; tamanho: string; padrao: string }> = {
   TERMO_CIENCIA: {
     arquivo: 'termoCienciaArquivo',
+    chave: 'termoCienciaArquivoChave',
     nome: 'termoCienciaArquivoNome',
     tamanho: 'termoCienciaArquivoTamanho',
     padrao: 'termo-ciencia.pdf',
   },
   AJUSTE_ASSINADO: {
     arquivo: 'ajusteAssinadoArquivo',
+    chave: 'ajusteAssinadoArquivoChave',
     nome: 'ajusteAssinadoArquivoNome',
     tamanho: 'ajusteAssinadoArquivoTamanho',
     padrao: 'ajuste-celebrado.pdf',
@@ -290,15 +293,19 @@ export class PrismaAjusteRepository implements IAjusteRepository {
     arquivo: ArquivoAjuste,
   ): Promise<Ajuste> {
     const c = COLUNAS[tipo];
+    const antiga = await this.chaveDoDocumento(id, c.chave);
+    const g = await guardar('ajustes', arquivo.conteudo, 'application/pdf');
     const row = await prisma.ajuste.update({
       where: { id },
       data: {
-        [c.arquivo]: arquivo.conteudo,
+        [c.arquivo]: g.bytes,
+        [c.chave]: g.chave,
         [c.nome]: arquivo.nome,
         [c.tamanho]: arquivo.tamanho,
       },
       select: selecao,
     });
+    await descartar(antiga);
     return toDomain(row);
   }
 
@@ -306,13 +313,15 @@ export class PrismaAjusteRepository implements IAjusteRepository {
     const c = COLUNAS[tipo];
     const row = (await prisma.ajuste.findUnique({
       where: { id },
-      select: { [c.arquivo]: true, [c.nome]: true, [c.tamanho]: true },
+      select: { [c.arquivo]: true, [c.chave]: true, [c.nome]: true, [c.tamanho]: true },
     })) as Record<string, unknown> | null;
 
-    const conteudo = row?.[c.arquivo] as Uint8Array | null | undefined;
+    const conteudo = row
+      ? await abrir(row[c.arquivo] as Uint8Array | null, row[c.chave] as string | null)
+      : null;
     if (!conteudo) return null;
     return {
-      conteudo: Buffer.from(conteudo),
+      conteudo,
       nome: (row?.[c.nome] as string | null) ?? c.padrao,
       tamanho: (row?.[c.tamanho] as number | null) ?? conteudo.length,
     };
@@ -320,12 +329,19 @@ export class PrismaAjusteRepository implements IAjusteRepository {
 
   async removerDocumento(id: string, tipo: TipoDocumentoAjuste): Promise<Ajuste> {
     const c = COLUNAS[tipo];
+    const antiga = await this.chaveDoDocumento(id, c.chave);
     const row = await prisma.ajuste.update({
       where: { id },
-      data: { [c.arquivo]: null, [c.nome]: null, [c.tamanho]: null },
+      data: { [c.arquivo]: null, [c.chave]: null, [c.nome]: null, [c.tamanho]: null },
       select: selecao,
     });
+    await descartar(antiga);
     return toDomain(row);
+  }
+
+  private async chaveDoDocumento(id: string, coluna: string): Promise<string | null> {
+    const r = (await prisma.ajuste.findUnique({ where: { id }, select: { [coluna]: true } })) as Record<string, unknown> | null;
+    return (r?.[coluna] as string | null) ?? null;
   }
 
   async listar({
