@@ -113,7 +113,9 @@ async function main() {
 
   if (modo !== 'seco') console.log(`\n${modo === 'limpar' ? 'Limpos' : 'Copiados e conferidos'}: ${ok}. Falhas: ${falhas}.`);
   await db.$disconnect();
-  if (falhas) process.exit(1);
+  // O cliente S3 mantém conexões abertas, e sem isto o processo não termina.
+  r2?.cliente.destroy();
+  process.exit(falhas ? 1 : 0);
 }
 
 main().catch(async (e) => {
