@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "db:push": "prisma db push",
+    "db:push": "echo 'O banco agora tem histórico de mudanças: use npm run db:migrar (produção) ou npm run db:nova-migracao (desenvolvimento).' && exit 1",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio",
@@ -49,7 +49,10 @@
     "verificar:documentos": "tsx scripts/verificarDocumentos.ts",
     "plano:ordem": "tsx scripts/backfillOrdemPlano.ts",
     "typecheck:scripts": "tsc -p tsconfig.scripts.json --noEmit",
-    "migrar:arquivos": "node --env-file=.env --import tsx scripts/migrarArquivos.ts"
+    "migrar:arquivos": "node --env-file=.env --import tsx scripts/migrarArquivos.ts",
+    "db:migrar": "prisma migrate deploy",
+    "db:nova-migracao": "tsx scripts/novaMigracao.ts",
+    "db:conferir-migracoes": "prisma migrate diff --from-schema-datamodel prisma/schema-aplicado.prisma --to-schema-datamodel prisma/schema.prisma --exit-code"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.116.0",

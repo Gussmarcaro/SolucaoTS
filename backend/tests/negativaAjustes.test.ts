@@ -19,14 +19,14 @@ describe('períodos da negativa', () => {
     expect([q1.inicio, q1.fim]).toEqual(['2026-01-01', '2026-04-30']);
     expect([q2.inicio, q2.fim]).toEqual(['2026-05-01', '2026-08-31']);
     expect([q3.inicio, q3.fim]).toEqual(['2026-09-01', '2026-12-31']);
-    // 30/04/2026 é quinta: sex 1, seg 4, ter 5, qua 6, qui 7.
-    expect(q1.prazo).toBe('2026-05-07');
+    // 30/04/2026 é quinta; sexta 1º/05 é feriado: seg 4, ter 5, qua 6, qui 7, sex 8.
+    expect(q1.prazo).toBe('2026-05-08');
   });
 
   it('anual: o exercício, prazo de 15 dias úteis', () => {
     const [a] = periodosDoAno('ANUAL', 2025);
     expect(a).toMatchObject({ periodo: 0, inicio: '2025-01-01', fim: '2025-12-31' });
-    expect(a.prazo).toBe('2026-01-21');
+    expect(a.prazo).toBe('2026-01-22'); // 1º/01 não conta
   });
 
   it('último período encerrado', () => {

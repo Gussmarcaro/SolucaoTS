@@ -8,7 +8,9 @@ export type TipoAlerta =
   | 'PRESTACAO_CONTAS'
   | 'COMPROMISSO'
   /** Backup e e-mail — só para a equipe do Suporte. */
-  | 'OPERACAO';
+  | 'OPERACAO'
+  /** Enviada ao TCESP e sem consulta do resultado há dias. */
+  | 'PRESTACAO_SEM_RETORNO';
 
 /** Quão perto está o prazo. Ordena a lista e colore o item. */
 export type UrgenciaAlerta = 'VENCIDO' | 'CRITICO' | 'PROXIMO';

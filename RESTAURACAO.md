@@ -238,8 +238,11 @@ git clone <repositório> ~/app && cd ~/app/backend && npm ci
 #    SMTP_HOST SMTP_PORT SMTP_USER SMTP_PASS SMTP_FROM
 chmod 600 ~/app/backend/.env
 
-# 3. Esquema (se o banco veio do backup, já está aplicado — pule)
-npm run db:push
+# 3. Esquema. Banco vazio: aplica o histórico inteiro. Banco restaurado de um
+#    backup feito depois de 01/12/2026: já está aplicado — pule. Backup mais
+#    antigo (sem a tabela _prisma_migrations): rode só
+#    npx prisma migrate resolve --applied 0_inicial
+npm run db:migrar
 
 # 4. Tabelas de domínio (CBO, classificação econômica)
 npm run dominios:seed

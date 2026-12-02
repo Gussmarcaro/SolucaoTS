@@ -274,7 +274,7 @@ No `backend/`:
 - `npm run typecheck` — `tsc --noEmit`.
 - `npm test` — testes de integração (precisa de `DATABASE_URL_TEST`; sem ela, pula).
 - `npx prisma format` / `npx prisma generate` — formatar o schema / gerar o client tipado.
-- `npm run db:push` — aplicar o schema no banco (é o que o Render roda no deploy).
+- **Mudança no banco tem histórico** (`prisma/migrations`, desde 01/12/2026). `npm run db:nova-migracao -- nome` grava o SQL da mudança comparando `schema.prisma` com `schema-aplicado.prisma` (sem banco) — **leia o SQL**: renomear campo sai como DROP + ADD e apaga o dado; troque por `RENAME COLUMN`. Em produção, `npm run db:migrar` (`prisma migrate deploy`). O `db:push` foi desligado de propósito. A CI recusa schema alterado sem migração e aplica o histórico inteiro num banco vazio.
 - `npm run dominios:gerar` / `npm run dominios:seed` — regerar e carregar CBO, classificação econômica e entidades do Audesp (tabelas grandes, no banco).
 - `npm run verificar:entidades` — confere a tabela de entidades do Audesp (sem banco).
 - `npm run dominios:fase-v` — regerar as tabelas de domínio do JSON Schema (front + back).

@@ -17,6 +17,8 @@ type AlertaBase = Omit<Alerta, 'tarefa'>;
 /** Linhas cruas que o repositório entrega; as regras ficam aqui. */
 export interface DadosAlertas {
   prestacoesRejeitadas: { id: string; ajusteCodigo: string; entidadeNome: string; ano: number }[];
+  /** Prestações ainda "Enviadas": o resultado do TCESP não foi consultado. */
+  prestacoesEnviadas?: { id: string; ajusteCodigo: string; entidadeNome: string; ano: number; dataEnvio: string }[];
   /** Certidões da entidade e do ajuste, já unificadas em uma forma só. */
   certidoes: { id: string; descricao: string; vencimento: string; onde: string }[];
   ajustesRecentes: { id: string; codigoAjuste: string; entidadeNome: string; dataAssinatura: string }[];
@@ -53,6 +55,9 @@ export interface IAlertaRepository {
 const DIAS_UTEIS_CADASTRO = 10;
 /** Declaração Negativa: 5 dias úteis (quadrimestral) ou 15 (anual). */
 const DIAS_UTEIS_NEGATIVA = { QUADRIMESTRAL: 5, ANUAL: 15 } as const;
+
+/** Dias depois do envio sem consulta de status para o sino avisar. */
+const DIAS_SEM_RETORNO = 3;
 
 /** Só entram na lista prazos dentro desta janela — antes disso é ruído. */
 const JANELA_FUTURA = 30;
@@ -101,6 +106,7 @@ export class ListarAlertasUseCase {
 
     const base: AlertaBase[] = [
       ...this.rejeitadas(dados),
+      ...this.semRetorno(dados, hoje),
       ...this.certidoes(dados, hoje),
       ...this.cadastros(dados, hoje),
       ...this.declaracoesNegativas(dados, hoje),
@@ -153,6 +159,32 @@ export class ListarAlertasUseCase {
       dias: null,
       referenciaId: p.id,
     }));
+  }
+
+  /**
+   * Prestação enviada e nunca consultada.
+   *
+   * O envio só devolve um protocolo: se o TCESP armazenou ou rejeitou, só se
+   * sabe consultando. Sem consulta, uma rejeição fica invisível — e a
+   * prestação parece entregue enquanto o prazo de 30/06 corre. Avisa a partir
+   * de 3 dias (o processamento costuma ser no mesmo dia), e vira vencido com 7.
+   */
+  private semRetorno(d: DadosAlertas, hoje: Date): AlertaBase[] {
+    return (d.prestacoesEnviadas ?? []).flatMap((p) => {
+      const dias = -diasAte(parseDataISO(p.dataEnvio), hoje);
+      if (dias < DIAS_SEM_RETORNO) return [];
+      return [
+        {
+          id: `prestacao-sem-retorno:${p.id}`,
+          tipo: 'PRESTACAO_SEM_RETORNO' as const,
+          urgencia: dias >= 7 ? ('VENCIDO' as const) : ('CRITICO' as const),
+          titulo: `Prestação enviada sem retorno — ${p.ajusteCodigo}`,
+          detalhe: `Exercício ${p.ano} · ${p.entidadeNome}. Enviada há ${dias} dias e o resultado não foi consultado. Consulte o status: se o TCESP rejeitou, é preciso corrigir e reenviar.`,
+          dias: null,
+          referenciaId: p.id,
+        },
+      ];
+    });
   }
 
   private certidoes(d: DadosAlertas, hoje: Date): AlertaBase[] {

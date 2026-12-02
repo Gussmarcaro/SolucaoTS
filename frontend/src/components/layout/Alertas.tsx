@@ -10,6 +10,7 @@ import {
   ListPlus,
   Loader2,
   ServerCrash,
+  Hourglass,
   ShieldAlert,
   type LucideIcon,
 } from 'lucide-react';
@@ -37,6 +38,7 @@ const ICONES: Record<TipoAlerta, LucideIcon> = {
   PRESTACAO_CONTAS: ClipboardCheck,
   COMPROMISSO: CalendarDays,
   OPERACAO: ServerCrash,
+  PRESTACAO_SEM_RETORNO: Hourglass,
 };
 
 const ORDEM: UrgenciaAlerta[] = ['VENCIDO', 'CRITICO', 'PROXIMO'];
@@ -212,8 +214,8 @@ export function Alertas({ aberto, onFechar }: { aberto: boolean; onFechar: () =>
 
       {!!alertas?.length && (
         <p className="mt-2 border-t border-ink-100 px-4 pt-2 text-[11px] text-ink-400 dark:border-ink-800">
-          Prazos em dias úteis são calculados sem o calendário de feriados — o prazo real pode ser
-          um pouco maior, nunca menor.
+          Prazos em dias úteis já descontam os feriados nacionais e o 9 de julho. Carnaval, Corpus
+          Christi e feriados municipais não entram: o prazo real pode ser um pouco maior, nunca menor.
         </p>
         )}
       </div>

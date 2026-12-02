@@ -7,7 +7,8 @@ export type TipoAlerta =
   | 'PRESTACAO_CONTAS'
   | 'COMPROMISSO'
   /** Backup e e-mail — só chega para a equipe do Suporte. */
-  | 'OPERACAO';
+  | 'OPERACAO'
+  | 'PRESTACAO_SEM_RETORNO';
 
 export type UrgenciaAlerta = 'VENCIDO' | 'CRITICO' | 'PROXIMO';
 
@@ -83,6 +84,7 @@ export function rotuloDias(dias: number | null): string | null {
 export function rotaDoAlerta(a: Alerta): string {
   switch (a.tipo) {
     case 'PRESTACAO_REJEITADA':
+    case 'PRESTACAO_SEM_RETORNO':
       return a.referenciaId ? `/prestacao-contas/${a.referenciaId}` : '/prestacao-contas';
     case 'CERTIDAO':
       return '/cadastro/entidades';

@@ -131,6 +131,19 @@ export class PrismaAlertaRepository implements IAlertaRepository {
       })),
       orgaos: orgaos.map((o) => ({ id: o.id, nome: o.nome, periodicidade: o.periodicidade })),
       ...(await this.negativas()),
+      prestacoesEnviadas: (
+        await prisma.prestacaoContas.findMany({
+          where: { status: 'ENVIADO', dataEnvio: { not: null } },
+          select: { id: true, ano: true, dataEnvio: true, ajuste: { select: { codigoAjuste: true, entidadeBeneficiaria: { select: { razaoSocial: true } } } } },
+          take: 50,
+        })
+      ).map((p) => ({
+        id: p.id,
+        ano: p.ano,
+        dataEnvio: iso(p.dataEnvio as Date),
+        ajusteCodigo: p.ajuste.codigoAjuste,
+        entidadeNome: p.ajuste.entidadeBeneficiaria.razaoSocial,
+      })),
       ajustesSemPrestacao: Math.max(0, totalAjustes - comArmazenada.length),
       tarefasDeAlerta: tarefas.map((t) => ({ id: t.id, origemAlerta: t.origemAlerta as string, status: t.status })),
       lembretes: await this.lembretes(espectador),

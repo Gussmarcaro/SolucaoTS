@@ -117,15 +117,15 @@ const hoje = new Date('2026-08-13T00:00:00Z'); // quinta-feira
   conferir('quadrimestral aponta o período encerrado em 30/04', a?.id === 'declaracao-negativa:o1:2026-04-30');
   conferir('prazo de 5 dias úteis já venceu em 10/05', a?.urgencia === 'VENCIDO', `dias=${a?.dias}`);
 
-  // Anual: 15 dias úteis após 31/12/2025 vencem em 21/01/2026 — em 12/01 ainda
-  // faltam 9 dias, então é "próximo", não crítico.
+  // Anual: 15 dias úteis após 31/12/2025 (1º/01 é feriado) vencem em 22/01/2026 — em 12/01 ainda
+  // faltam 10 dias, então é "próximo", não crítico.
   const [b] = await executar(
     { orgaos: [{ id: 'o2', nome: 'Câmara', periodicidade: 'ANUAL' }] },
     new Date('2026-01-12T00:00:00Z'),
   );
   conferir(
     'anual usa 15 dias úteis após o exercício',
-    b?.dias === 9 && b?.urgencia === 'PROXIMO',
+    b?.dias === 10 && b?.urgencia === 'PROXIMO',
     `dias=${b?.dias}`,
   );
 

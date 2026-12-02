@@ -1,0 +1,2704 @@
+// ============================================================================
+// Solução TS — Schema Prisma (PostgreSQL)
+// Modelo de dados alinhado ao domínio real da Audesp Fase V (TCESP).
+// Ver: Documentação/REGRAS_NEGOCIO_FASE_V.md
+// Convenções: PKs UUID, dinheiro em Decimal(15,2), datas em @db.Date,
+// nomes de campos em português (aderentes ao domínio/JSON do TCESP).
+// ============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// ENUMS DE DOMÍNIO
+// ============================================================================
+
+enum TipoOrgao {
+  PREFEITURA_MUNICIPAL
+  CAMARA
+  AUTARQUIA_MUNICIPAL
+  CONSORCIO_MUNICIPAL
+  FUNDACAO_MUNICIPAL
+  FUNDO_PREVIDENCIA_MUNICIPAL
+  EMPRESA_PUBLICA
+  UNIDADE_SECRETARIA
+}
+
+enum Periodicidade {
+  ANUAL
+  QUADRIMESTRAL
+}
+
+enum TipoAjuste {
+  CONTRATO_GESTAO
+  CONVENIO
+  TERMO_COLABORACAO
+  TERMO_FOMENTO
+  TERMO_PARCERIA
+}
+
+// Situação do cadastro do Ajuste (módulo Ajustes)
+enum StatusAjuste {
+  EM_ELABORACAO
+  ENVIADO
+}
+
+// Estado do envio da Prestação de Contas (retorno da API do TCESP)
+enum StatusPrestacao {
+  EM_ELABORACAO // rascunho local, ainda não transmitido
+  ENVIADO // transmitido, aguardando processamento
+  ARMAZENADO // aceito
+  REJEITADO // com inconformidades
+  SUBSTITUIDO // por uma retificação posterior
+  EXCLUIDO
+}
+
+enum AcaoPermissao {
+  CREATE
+  READ
+  UPDATE
+  DELETE
+  APPROVE
+}
+
+enum PrioridadeTarefa {
+  BAIXA
+  MEDIA
+  ALTA
+  URGENTE
+}
+
+enum StatusTarefa {
+  PENDENTE
+  EM_ANDAMENTO
+  CONCLUIDA
+  CANCELADA
+}
+
+// Compromissos que aparecem no acompanhamento de parcerias. Os quatro
+// primeiros vêm da Lei 13.019/2014 (arts. 58-59: monitoramento e avaliação).
+enum TipoCompromisso {
+  REUNIAO_MONITORAMENTO
+  VISITA_IN_LOCO
+  COMISSAO_AVALIACAO
+  AUDIENCIA_PUBLICA
+  TCESP // sessão, audiência ou prazo com hora marcada no Tribunal
+  OUTRO
+}
+
+// Um compromisso **acontece** — não vence. Por isso não tem "atrasado":
+// ou foi realizado, ou foi cancelado, ou ainda está por vir.
+enum StatusCompromisso {
+  AGENDADO
+  REALIZADO
+  CANCELADO
+}
+
+/// Quem enxerga o compromisso. A ordem é de precedência: PARTICULAR vence.
+enum VisibilidadeCompromisso {
+  PARTICULAR // só o criador — nem administrador vê
+  RESTRITO // criador + participantes + membros dos grupos convidados
+  ORGAO // todos do órgão
+}
+
+enum Recorrencia {
+  NAO_REPETE
+  DIARIA
+  SEMANAL
+  MENSAL
+  ANUAL
+}
+
+// 1=CPF, 2=CNPJ, 3=RNE (estrangeiro)
+enum TipoDocumento {
+  CPF
+  CNPJ
+  RNE
+}
+
+enum TipoVigencia {
+  PRE_ESTABELECIDA // 1
+  INDETERMINADA // 2
+}
+
+enum MeioPagamento {
+  BANCO // 1
+  FUNDO_FIXO // 2
+}
+
+// Espécie do documento fiscal — CONTROLE INTERNO, não transmitida.
+//
+// O bloco "documentos_fiscais" do schema v1.14 tem 11 campos e nenhum de
+// espécie (só categoria_despesas_tipo e rateio_proveniente_tipo), com
+// additionalProperties: false. Sem código oficial a que se ancorar, a lista é
+// a do órgão e vale como enum: fechada, conferida pelo banco, e sem número
+// inventado que pudesse ser confundido com tabela do TCESP.
+// Retenção do documento fiscal — CONTROLE INTERNO, não transmitida.
+//
+// O TCESP recebe só o VALOR (valor_encargos, obrigatório e numérico); qual
+// tributo foi retido não tem campo no schema. Serve à conferência do órgão.
+// Método de distribuição de um rateio.
+//
+// Acrescentar um método aqui e uma entrada em core/rateio/Rateio.ts basta: o
+// participante guarda uma BASE numérica só, e o cálculo (base ÷ soma × 100) não
+// conhece receita nem colaborador. Não há migração por método novo.
+enum MetodoRateio {
+  RECEITA
+  COLABORADORES
+  OUTROS
+}
+
+enum TipoRetencao {
+  IRRF
+  ISSQN
+  PIS
+  COFINS
+  IR
+  CSSL
+  INSS
+}
+
+enum TipoDocumentoFiscal {
+  NOTA_FISCAL
+  NOTA_FISCAL_ELETRONICA
+  NOTA_PRESTACAO_SERVICOS
+  NOTA_PRESTACAO_SERVICOS_ELETRONICA
+  RECIBO
+  FATURA
+}
+
+enum ResultadoAnaliseGlosa {
+  APROVADO // 1
+  APROVADO_PARCIALMENTE // 2  -> exige valor_glosa
+  REPROVADO // 3
+}
+
+enum ConclusaoRelatorio {
+  FAVORAVEL_SEM_RESSALVAS // 1
+  FAVORAVEL_COM_RESSALVAS // 2
+  DESFAVORAVEL // 3  -> exige justificativa
+}
+
+enum ResultadoMeta {
+  CUMPRIDA // 1
+  NAO_CUMPRIDA // 2
+  CUMPRIDA_PARCIALMENTE // 3
+}
+
+/// Tipo da meta, conforme o manual da Fase V.
+///
+/// O manual descreve "meta qualitativa" como a **família**, e as duas formas
+/// selecionáveis dela são quantificável e não quantificável — por isso três
+/// valores, e não quatro.
+///
+/// A diferença não é rótulo: ela governa dois campos. A não quantificável
+/// **não tem unidade de medida** e sua periodicidade é obrigatoriamente
+/// `UNICA`, sem detalhamento por período.
+enum TipoMeta {
+  QUANTITATIVA
+  QUALITATIVA_QUANTIFICAVEL
+  QUALITATIVA_NAO_QUANTIFICAVEL
+}
+
+/// Com que frequência a meta é aferida — e, portanto, quantos períodos ela tem.
+///
+/// `EXERCICIO` é o "no exercício" do manual: um período que cobre a vigência
+/// inteira. `UNICA` é o valor reservado à meta qualitativa não quantificável,
+/// que não se afere período a período.
+enum PeriodicidadeMeta {
+  MENSAL // 12
+  BIMESTRAL // 6
+  TRIMESTRAL // 4
+  QUADRIMESTRAL // 3
+  SEMESTRAL // 2
+  EXERCICIO // 1
+  UNICA // 1 — só para a qualitativa não quantificável
+}
+
+/// Como ler a quantidade pactuada no período.
+///
+/// Do manual: uma meta de "100 atendimentos" tem qualificador *igual a*; "mais
+/// de 100 atendimentos" tem *maior que*. É o que separa cumprir de superar.
+///
+/// **Enum interno.** Este bloco não é transmitido — o TCESP recebe só o
+/// realizado, e o pactuado já está no portal dele. Por isso acrescentar um
+/// valor aqui é seguro: não há documento a rejeitar.
+/// Os sete qualificadores do Plano de Metas, conforme o cadastro do AUDESP.
+///
+/// Os cinco primeiros comparam o realizado com um **patamar**; os dois últimos
+/// descrevem uma **variação** em relação a um ponto de partida que não está em
+/// lugar nenhum do nosso modelo — ver `avaliarMeta`, no core.
+enum QualificadorMeta {
+  IGUAL_A
+  MAIOR_QUE
+  MAIOR_OU_IGUAL_A
+  MENOR_QUE
+  MENOR_OU_IGUAL_A
+  REDUZIR_EM
+  AUMENTAR_EM
+}
+
+// ============================================================================
+// DOMÍNIO: CADASTROS E SEGURANÇA
+// ============================================================================
+
+model Cliente {
+  id              String        @id @default(uuid()) @db.Uuid
+  nome            String // ex: PREFEITURA MUNICIPAL DE ADAMANTINA
+  codigoMunicipio Int // código do município no TCESP (1-9999)
+  codigoEntidade  Int // código da entidade no TCESP (1-99999)
+  tipoOrgao       TipoOrgao
+  // Se este orgao empenha o repasse. Governa a aba de Empenhos da prestacao.
+  //
+  // Padrao TRUE de proposito: o bloco "empenhos" e OBRIGATORIO nos 5 tipos de
+  // ajuste. Nascer desligado esconderia de todos um bloco exigido, e o
+  // documento sairia com a lista vazia sem ninguem notar.
+  empenhaRepasse  Boolean       @default(true)
+  periodicidade   Periodicidade
+  cnpj            String        @unique @db.VarChar(14)
+
+  // Quem assina pelo órgão nos documentos do TCESP.
+  //
+  // Os anexos oficiais (Termo de Ciência e de Notificação, Termo de
+  // Consentimento de contas bancárias) pedem sempre as mesmas duas pessoas,
+  // com nome, cargo e CPF: a autoridade máxima e o ordenador de despesa. Não
+  // são a mesma pessoa em todo órgão — na Prefeitura o ordenador pode ser o
+  // secretário da pasta —, e por isso são dois conjuntos, não um.
+  //
+  // Opcionais porque o órgão opera sem eles: quem nunca gerar documento não
+  // precisa preenchê-los, e a geração diz qual campo falta em vez de recusar.
+  autoridadeNome  String?
+  autoridadeCargo String?
+  autoridadeCpf   String? @db.VarChar(11) // só dígitos
+  ordenadorNome   String?
+  ordenadorCargo  String?
+  ordenadorCpf    String? @db.VarChar(11) // só dígitos
+
+  buscaTexto   String   @default("") // texto normalizado (sem acento/caixa) para busca global
+  ativo        Boolean  @default(true)
+  criadoPor    String?  @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  usuarios              Usuario[]
+  grupos                GrupoUsuario[]
+  entidadesBeneficiaria EntidadeBeneficiaria[]
+  certidoes             Certidao[]
+  ajustes               Ajuste[]
+  projetos              Projeto[]
+  tarefas               Tarefa[]
+  compromissos          Compromisso[]
+  empresas              Empresa[]
+  fornecedores          Fornecedor[]
+  rateios               Rateio[]
+  colaboradores         Colaborador[]
+  contratosFirmados     ContratoFirmado[]
+  bensCedidos           BemCedido[]
+  servidoresCedidos     ServidorCedidoCadastro[]
+  documentosFiscais     DocumentoFiscal[]
+  pagamentos            Pagamento[]
+  receitas              Receita[]
+  GuiaRecolhimento      GuiaRecolhimento[]
+  lancamentosExtrato    LancamentoExtrato[]
+  contasBancarias       ContaBancaria[]
+  negativasAjuste       NegativaAjuste[]
+
+  @@unique([codigoMunicipio, codigoEntidade])
+  @@index([tipoOrgao])
+}
+
+model Usuario {
+  id             String  @id @default(uuid()) @db.Uuid
+  clienteId      String  @db.Uuid // órgão dono do registro
+  grupoUsuarioId String? @db.Uuid // grupo de acesso (1 grupo por usuário)
+  nome           String // Nome completo (usuário do sistema é sempre pessoa física)
+  // CPF — só dígitos (11). Duplicidade **por órgão** (no `@@unique` abaixo), e
+  // não global: a mesma contadora atende duas prefeituras e precisa de um
+  // usuário em cada. Quem identifica o login continua sendo o e-mail, esse sim
+  // único no sistema inteiro — é por ele que se entra, antes de haver órgão.
+  documento      String  @db.VarChar(14)
+  cep            String  @db.VarChar(8)
+  logradouro     String
+  numero         String? @db.VarChar(20)
+  complemento    String?
+  bairro         String
+  cidade         String
+  uf             String  @db.VarChar(2)
+  email          String  @unique
+  celular        String  @db.VarChar(11)
+  buscaTexto     String  @default("") // texto normalizado (sem acento/caixa) para busca global
+
+  // Foto do usuário — colunas próprias, como o estatuto da Entidade e os PDFs
+  // do Ajuste. `fotoArquivo` NUNCA entra no select padrão nem na trilha de
+  // auditoria: a barra superior carrega a foto em toda tela, e trazê-la junto
+  // de cada listagem de usuários mandaria megabytes por consulta.
+  //
+  // `fotoAtualizadaEm` existe para o ETag: sem ela, trocar a foto não mudaria
+  // nada que o navegador observe, e ele continuaria exibindo a antiga do cache
+  // até alguém limpá-lo.
+  fotoArquivo        Bytes?
+  fotoArquivoChave   String? // chave do arquivo no R2 (armazenamento/arquivos.ts); com ela, fotoArquivo fica nulo
+  fotoArquivoTipo    String?   @db.VarChar(40) // MIME, para devolver no download
+  fotoArquivoTamanho Int? // bytes, para exibir sem carregar o conteúdo
+  fotoAtualizadaEm   DateTime?
+
+  senhaHash           String? // hash bcrypt da senha de login
+  resetTokenHash      String?   @db.VarChar(64) // SHA-256 do token de recuperação (nunca o token puro)
+  resetTokenExpiresAt DateTime? // validade do token de recuperação
+  // Equipe do fornecedor: provisiona órgãos novos e atende clientes trocando
+  // de órgão explicitamente. É uma marca **por usuário**, e não um nome de
+  // grupo, de propósito: grupo é cadastro livre, e qualquer um que criasse um
+  // chamado "Suporte" furaria o isolamento inteiro. Só se concede pelo
+  // comando `suporte:conceder`, nunca pela interface.
+  suporte             Boolean   @default(false)
+  ativo               Boolean   @default(true)
+  criadoPor           String?   @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  criadoEm            DateTime  @default(now())
+  atualizadoEm        DateTime  @updatedAt
+
+  cliente      Cliente                   @relation(fields: [clienteId], references: [id])
+  grupoUsuario GrupoUsuario?             @relation(fields: [grupoUsuarioId], references: [id])
+  tarefas      Tarefa[]
+  compromissos Compromisso[]
+  convites     CompromissoParticipante[]
+  notasRapidas NotaRapida[]
+  prestacoes   PrestacaoContas[]         @relation("PrestacaoResponsavel")
+
+  @@unique([clienteId, documento])
+  @@index([clienteId])
+  @@index([grupoUsuarioId])
+  @@index([cidade])
+  @@index([uf])
+  @@index([resetTokenHash])
+}
+
+// Dados da Empresa / Contratante (suporta multi-empresa / filiais)
+model Empresa {
+  id                 String   @id @default(uuid()) @db.Uuid
+  clienteId          String   @db.Uuid // órgão dono do registro
+  razaoSocial        String
+  nomeFantasia       String?
+  cnpj               String   @db.VarChar(14) // só dígitos — duplicidade por órgão, no @@unique abaixo
+  inscricaoEstadual  String?  @db.VarChar(20)
+  inscricaoMunicipal String?  @db.VarChar(20)
+  cep                String   @db.VarChar(8)
+  logradouro         String
+  numero             String?  @db.VarChar(20)
+  complemento        String?
+  bairro             String
+  cidade             String
+  uf                 String   @db.VarChar(2)
+  email              String
+  telefoneFixo       String?  @db.VarChar(11)
+  whatsapp           String?  @db.VarChar(11)
+  buscaTexto         String   @default("") // texto normalizado (sem acento/caixa) para busca global
+  ativo              Boolean  @default(true) // soft delete
+  criadoPor          String?  @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  criadoEm           DateTime @default(now())
+  atualizadoEm       DateTime @updatedAt
+
+  cliente Cliente @relation(fields: [clienteId], references: [id])
+
+  @@unique([clienteId, cnpj])
+  @@index([clienteId])
+  @@index([cidade])
+  @@index([uf])
+  @@index([ativo])
+}
+
+// Fornecedores / Prestadores (credores de documentos fiscais e contratos)
+model Fornecedor {
+  id                String        @id @default(uuid()) @db.Uuid
+  clienteId         String        @db.Uuid // órgão dono do registro
+  nome              String // Nome Completo / Razão Social
+  documento         String        @db.VarChar(14) // CPF (11) ou CNPJ (14), só dígitos — duplicidade por órgão, no @@unique abaixo
+  documentoTipo     TipoDocumento // CPF | CNPJ
+  inscricaoEstadual String?       @db.VarChar(20)
+  cep               String        @db.VarChar(8)
+  logradouro        String
+  numero            String?       @db.VarChar(20)
+  complemento       String?
+  bairro            String
+  cidade            String
+  uf                String        @db.VarChar(2)
+  email             String
+  telefoneFixo      String?       @db.VarChar(11)
+  whatsapp          String?       @db.VarChar(11)
+  buscaTexto        String        @default("") // texto normalizado para busca global
+  ativo             Boolean       @default(true) // soft delete
+  criadoPor         String?       @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  criadoEm          DateTime      @default(now())
+  atualizadoEm      DateTime      @updatedAt
+
+  cliente Cliente @relation(fields: [clienteId], references: [id])
+
+  @@unique([clienteId, documento])
+  @@index([clienteId])
+  @@index([cidade])
+  @@index([uf])
+  @@index([ativo])
+}
+
+// Colaboradores / Empregados da entidade beneficiária (bloco "Relação de Empregados")
+model Colaborador {
+  id                String    @id @default(uuid()) @db.Uuid
+  clienteId         String    @db.Uuid // órgão dono do registro
+  nome              String
+  cpf               String    @db.VarChar(11) // só dígitos — duplicidade por órgão, no @@unique abaixo
+  cargo             String // função / cargo
+  cbo               String?   @db.VarChar(6) // Classificação Brasileira de Ocupações
+  cns               String?   @db.VarChar(15) // Cartão Nacional de Saúde (profissionais de saúde)
+  dataAdmissao      DateTime  @db.Date
+  dataDemissao      DateTime? @db.Date
+  salarioContratual Decimal   @db.Decimal(15, 2)
+  buscaTexto        String    @default("") // texto normalizado para busca global
+  ativo             Boolean   @default(true) // soft delete
+  criadoPor         String?   @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  criadoEm          DateTime  @default(now())
+  atualizadoEm      DateTime  @updatedAt
+
+  cliente Cliente @relation(fields: [clienteId], references: [id])
+
+  @@unique([clienteId, cpf])
+  @@index([clienteId])
+  @@index([nome])
+  @@index([cargo])
+  @@index([ativo])
+}
+
+// Cadastro de Contratos firmados pela entidade beneficiária (precede o bloco de
+// prestação `Contrato`, que é a versão transmitida ao TCESP).
+model ContratoFirmado {
+  id                  String        @id @default(uuid()) @db.Uuid
+  clienteId           String        @db.Uuid // órgão dono do registro
+  numero              String
+  credorNome          String
+  credorDocumento     String        @db.VarChar(14) // CPF (11) ou CNPJ (14), só dígitos
+  credorDocumentoTipo TipoDocumento // CPF | CNPJ
+  naturezaContratacao String // ex.: Compras, Serviços, Obras, Locação
+  objeto              String
+  dataAssinatura      DateTime      @db.Date
+  vigenciaInicio      DateTime      @db.Date
+  vigenciaFim         DateTime?     @db.Date // nulo = vigência indeterminada
+  valorMontante       Decimal       @db.Decimal(15, 2)
+  buscaTexto          String        @default("") // texto normalizado para busca global
+  ativo               Boolean       @default(true) // soft delete
+  criadoPor           String?       @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  criadoEm            DateTime      @default(now())
+  atualizadoEm        DateTime      @updatedAt
+
+  cliente           Cliente           @relation(fields: [clienteId], references: [id])
+  documentosFiscais DocumentoFiscal[]
+
+  // Por órgão, não global: o contrato "001/2025" com o mesmo fornecedor existe
+  // legitimamente em duas prefeituras, e a numeração é de quem contrata.
+  @@unique([clienteId, numero, credorDocumento])
+  @@index([clienteId])
+  @@index([dataAssinatura])
+  @@index([ativo])
+}
+
+// Cadastro de Bens Cedidos (standalone) — distinto do BemCedidoCadastro do Ajuste
+model BemCedido {
+  id            String    @id @default(uuid()) @db.Uuid
+  clienteId     String    @db.Uuid // órgão dono do registro
+  descricao     String
+  tipo          String // Móvel, Imóvel, Veículo, Equipamento, Outros
+  identificador String // nº de patrimônio / placa / identificação — duplicidade por órgão, no @@unique abaixo
+  valor         Decimal   @db.Decimal(15, 2)
+  dataCessao    DateTime  @db.Date
+  dataDevolucao DateTime? @db.Date
+  observacao    String?
+  buscaTexto    String    @default("")
+  ativo         Boolean   @default(true)
+  criadoPor     String?   @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  criadoEm      DateTime  @default(now())
+  atualizadoEm  DateTime  @updatedAt
+
+  cliente Cliente @relation(fields: [clienteId], references: [id])
+
+  @@unique([clienteId, identificador])
+  @@index([clienteId])
+  @@index([tipo])
+  @@index([ativo])
+}
+
+// Cadastro de Servidores Cedidos (standalone) — precede o bloco de prestação ServidorCedido
+model ServidorCedidoCadastro {
+  id                String    @id @default(uuid()) @db.Uuid
+  clienteId         String    @db.Uuid // órgão dono do registro
+  nome              String
+  cpf               String    @db.VarChar(11) // só dígitos — duplicidade por órgão, no @@unique abaixo
+  cargoPublico      String
+  funcaoEntidade    String
+  onusPagamento     String // "Com ônus (cedente)" | "Sem ônus (cessionária)"
+  cargaHoraria      Int? // horas semanais
+  remuneracaoBruta  Decimal   @db.Decimal(15, 2)
+  dataInicialCessao DateTime  @db.Date
+  dataFinalCessao   DateTime? @db.Date
+  buscaTexto        String    @default("")
+  ativo             Boolean   @default(true)
+  criadoPor         String?   @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  criadoEm          DateTime  @default(now())
+  atualizadoEm      DateTime  @updatedAt
+
+  cliente Cliente @relation(fields: [clienteId], references: [id])
+
+  @@unique([clienteId, cpf])
+  @@index([clienteId])
+  @@index([nome])
+  @@index([ativo])
+}
+
+model GrupoUsuario {
+  id           String   @id @default(uuid()) @db.Uuid
+  clienteId    String   @db.Uuid // órgão dono do registro
+  // Único **por órgão**, não no sistema (ver `@@unique` abaixo). É a exceção
+  // entre as oito chaves de duplicidade: cnpj e cpf identificam a mesma pessoa
+  // em qualquer lugar, mas dois órgãos têm legitimamente um grupo chamado
+  // "Administrador" — a trava global aqui não protegia nada e impedia
+  // provisionar o segundo cliente.
+  nome         String
+  descricao    String?
+  buscaTexto   String   @default("") // texto normalizado para busca global
+  ativo        Boolean  @default(true) // status Ativo/Inativo
+  criadoPor    String?  @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  cliente      Cliente                 @relation(fields: [clienteId], references: [id])
+  membros      Usuario[] // usuários vinculados (1 grupo por usuário)
+  permissoes   GrupoUsuarioPermissao[]
+  compromissos CompromissoGrupo[]
+
+  @@unique([clienteId, nome])
+  @@index([ativo])
+}
+
+model Permissao {
+  id        String        @id @default(uuid()) @db.Uuid
+  modulo    String // ex: "AUDESP_AJUSTES", "AUDESP_PRESTACAO", "WORKFLOW_TAREFAS"
+  acao      AcaoPermissao
+  descricao String
+
+  grupos GrupoUsuarioPermissao[]
+
+  @@unique([modulo, acao])
+}
+
+model GrupoUsuarioPermissao {
+  grupoId     String       @db.Uuid
+  permissaoId String       @db.Uuid
+  grupo       GrupoUsuario @relation(fields: [grupoId], references: [id])
+  permissao   Permissao    @relation(fields: [permissaoId], references: [id])
+
+  @@id([grupoId, permissaoId])
+}
+
+// ============================================================================
+// DOMÍNIO: AUDESP FASE V — MÓDULO CADASTRO (Ajuste, Certidão, Plano de Trabalho)
+// ============================================================================
+
+model EntidadeBeneficiaria {
+  id                 String    @id @default(uuid()) @db.Uuid
+  clienteId          String    @db.Uuid // órgão dono do registro
+  razaoSocial        String
+  nomeFantasia       String?
+  cnpj               String    @db.VarChar(14) // só dígitos — duplicidade por órgão, no @@unique abaixo
+  inscricaoEstadual  String?   @db.VarChar(20)
+  inscricaoMunicipal String?   @db.VarChar(20)
+  dataConstituicao   DateTime? @db.Date
+
+  // Finalidade estatutária
+  finalidadeDescricao String? // o que o estatuto define como finalidade da OSC
+  finalidadeArtigo    String? @db.VarChar(120) // artigo do estatuto que a define
+
+  // Estatuto — o PDF mora no próprio banco (não há storage externo no projeto).
+  // `estatutoArquivo` NUNCA entra no select padrão nem na trilha de auditoria:
+  // é o único campo do schema que pode ter megabytes.
+  estatutoArquivo        Bytes?
+  estatutoArquivoChave   String? // chave do arquivo no R2 (armazenamento/arquivos.ts); com ela, estatutoArquivo fica nulo
+  estatutoArquivoNome    String?
+  estatutoArquivoTamanho Int? // bytes, para exibir sem carregar o conteúdo
+  estatutoDataInicial    DateTime? @db.Date
+  estatutoDataAlteracao  DateTime? @db.Date
+
+  cep          String   @db.VarChar(8)
+  logradouro   String
+  numero       String?  @db.VarChar(20)
+  complemento  String?
+  bairro       String
+  cidade       String
+  uf           String   @db.VarChar(2)
+  email        String
+  telefoneFixo String?  @db.VarChar(11)
+  whatsapp     String?  @db.VarChar(11)
+  buscaTexto   String   @default("") // texto normalizado para busca global
+  ativo        Boolean  @default(true) // soft delete
+  criadoPor    String?  @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  cliente   Cliente    @relation(fields: [clienteId], references: [id])
+  ajustes   Ajuste[]
+  certidoes Certidao[]
+
+  membrosDiretoria       MembroDiretoria[]
+  membrosConselho        MembroConselho[]
+  documentosRegularidade DocumentoRegularidade[]
+  atasDiretoria          AtaDiretoriaArquivo[]
+
+  @@unique([clienteId, cnpj])
+  @@index([cidade])
+  @@index([uf])
+  @@index([ativo])
+}
+
+// ---------------------------------------------------------------------------
+// Complementos da Entidade Beneficiária (abas Diretoria, Conselhos e
+// Regularidade Fiscal/Cadastral). Todos existem apenas vinculados a uma
+// entidade — daí o FK obrigatório e o onDelete: Cascade.
+// ---------------------------------------------------------------------------
+
+enum TipoConselho {
+  ADMINISTRACAO
+  FISCAL
+  ESPECIAIS
+}
+
+// Tipos de documento da aba Regularidade Fiscal / Cadastral. Todos são únicos
+// por entidade, exceto OUTRAS, que aceita vários registros.
+enum TipoDocumentoRegularidade {
+  FEDERAL
+  ESTADUAL
+  MUNICIPAL
+  FGTS
+  TRABALHISTA
+  CEBAS
+  UTILIDADE_PUBLICA
+  ENTIDADE_BENEFICENTE
+  OUTRAS
+}
+
+model MembroDiretoria {
+  id                     String    @id @default(uuid()) @db.Uuid
+  entidadeBeneficiariaId String    @db.Uuid
+  nome                   String
+  cpf                    String?   @db.VarChar(11) // só dígitos
+  dataNascimento         DateTime? @db.Date
+  cep                    String?   @db.VarChar(8)
+  logradouro             String?
+  numero                 String?   @db.VarChar(20)
+  complemento            String?
+  bairro                 String?
+  cidade                 String?
+  uf                     String?   @db.VarChar(2)
+  email                  String?
+  telefone               String?   @db.VarChar(11)
+  cargo                  String?
+
+  // Vigência
+  dataEntrada DateTime? @db.Date
+  dataSaida   DateTime? @db.Date // vazia enquanto o membro está ativo
+
+  // Ata de eleição
+  ataDataEleicao   DateTime? @db.Date
+  ataDataRegistro  DateTime? @db.Date
+  ataLocalRegistro String?
+
+  // Remuneração e sua previsão estatutária
+  possuiRemuneracao    Boolean @default(false)
+  remuneracaoDescricao String?
+  remuneracaoArtigo    String?
+  /// Valores da remuneração. Json porque os campos ainda não estão definidos —
+  /// acrescentar um não exige migração.
+  remuneracaoValores   Json?
+
+  criadoPor    String?  @db.Uuid
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  entidade EntidadeBeneficiaria @relation(fields: [entidadeBeneficiariaId], references: [id], onDelete: Cascade)
+
+  @@index([entidadeBeneficiariaId])
+}
+
+// Atas de eleição da diretoria — vários arquivos por entidade, já que uma ata
+// elege a composição inteira, não um membro isolado.
+model AtaDiretoriaArquivo {
+  id                     String   @id @default(uuid()) @db.Uuid
+  entidadeBeneficiariaId String   @db.Uuid
+  arquivoNome            String
+  arquivoTamanho         Int
+  arquivo                Bytes? // fora do select padrão e da auditoria
+  arquivoChave           String? // chave do arquivo no R2 (armazenamento/arquivos.ts); com ela, arquivo fica nulo
+  criadoPor              String?  @db.Uuid
+  criadoEm               DateTime @default(now())
+
+  entidade EntidadeBeneficiaria @relation(fields: [entidadeBeneficiariaId], references: [id], onDelete: Cascade)
+
+  @@index([entidadeBeneficiariaId])
+}
+
+model MembroConselho {
+  id                     String       @id @default(uuid()) @db.Uuid
+  entidadeBeneficiariaId String       @db.Uuid
+  tipoConselho           TipoConselho
+  nome                   String
+  cpf                    String?      @db.VarChar(11)
+  dataNascimento         DateTime?    @db.Date
+  cep                    String?      @db.VarChar(8)
+  logradouro             String?
+  numero                 String?      @db.VarChar(20)
+  complemento            String?
+  bairro                 String?
+  cidade                 String?
+  uf                     String?      @db.VarChar(2)
+  email                  String?
+  telefone               String?      @db.VarChar(11)
+  cargo                  String?
+
+  // Vigência
+  dataEntrada DateTime? @db.Date
+  dataSaida   DateTime? @db.Date
+
+  // Ata de nomeação (com o PDF anexo)
+  ataDataNomeacao   DateTime? @db.Date
+  ataDataRegistro   DateTime? @db.Date
+  ataLocalRegistro  String?
+  ataArquivo        Bytes? // fora do select padrão e da auditoria
+  ataArquivoChave   String? // chave do arquivo no R2 (armazenamento/arquivos.ts); com ela, ataArquivo fica nulo
+  ataArquivoNome    String?
+  ataArquivoTamanho Int?
+
+  criadoPor    String?  @db.Uuid
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  entidade EntidadeBeneficiaria @relation(fields: [entidadeBeneficiariaId], references: [id], onDelete: Cascade)
+
+  @@index([entidadeBeneficiariaId])
+  @@index([tipoConselho])
+}
+
+model DocumentoRegularidade {
+  id                     String                    @id @default(uuid()) @db.Uuid
+  entidadeBeneficiariaId String                    @db.Uuid
+  tipo                   TipoDocumentoRegularidade
+
+  arquivoNome    String? // nome exibido; vem do arquivo quando não informado
+  arquivo        Bytes? // fora do select padrão e da auditoria
+  arquivoChave   String? // chave do arquivo no R2 (armazenamento/arquivos.ts); com ela, arquivo fica nulo
+  arquivoTamanho Int?
+
+  dataGeracao    DateTime? @db.Date
+  dataVencimento DateTime? @db.Date
+  publicacao     String? // CEBAS e Outras
+  orgaoEmissor   String? // Utilidade Pública, Entidade Beneficente
+  legislacao     String?
+  data           DateTime? @db.Date
+
+  criadoPor    String?  @db.Uuid
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  entidade EntidadeBeneficiaria @relation(fields: [entidadeBeneficiariaId], references: [id], onDelete: Cascade)
+
+  @@index([entidadeBeneficiariaId])
+  @@index([tipo])
+}
+
+// Documento eletrônico que cadastra responsáveis e beneficiária no momento da assinatura.
+model Certidao {
+  id                     String    @id @default(uuid()) @db.Uuid
+  clienteId              String    @db.Uuid
+  entidadeBeneficiariaId String?   @db.Uuid
+  tipo                   String // ex: "Dados Gerais - OSC", "Corpo Diretivo", "Conselho"...
+  descricao              String
+  vigenciaInicial        DateTime? @db.Date
+  vigenciaFinal          DateTime? @db.Date
+  concluida              Boolean   @default(false)
+
+  criadoPor            String?               @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  cliente              Cliente               @relation(fields: [clienteId], references: [id])
+  entidadeBeneficiaria EntidadeBeneficiaria? @relation(fields: [entidadeBeneficiariaId], references: [id])
+
+  @@index([entidadeBeneficiariaId])
+  @@index([clienteId])
+}
+
+// Entidade CENTRAL do domínio (substitui o antigo "Convenio").
+model Ajuste {
+  id                     String        @id @default(uuid()) @db.Uuid
+  clienteId              String        @db.Uuid // órgão dono do registro
+  entidadeBeneficiariaId String        @db.Uuid
+  tipoAjuste             TipoAjuste
+  descricaoResumida      String?       @db.VarChar(80) // descrição curta do ajuste, para identificar na tela (o TCESP não recebe)
+  codigoAjuste           String        @db.VarChar(30) // código do ajuste no TCESP — duplicidade por órgão, no @@unique abaixo
+  numero                 String?
+  objeto                 String
+  valorGlobal            Decimal       @db.Decimal(15, 2)
+  dataAssinatura         DateTime      @db.Date
+  vigenciaInicial        DateTime?     @db.Date
+  vigenciaFinal          DateTime?     @db.Date
+  periodicidade          Periodicidade
+  status                 StatusAjuste  @default(EM_ELABORACAO)
+
+  // Previsão por fontes de recursos — quanto do valor global vem de cada esfera
+  previsaoFederal   Decimal? @db.Decimal(15, 2)
+  previsaoEstadual  Decimal? @db.Decimal(15, 2)
+  previsaoMunicipal Decimal? @db.Decimal(15, 2)
+
+  // Responsável pelo ajuste e sua vigência
+  responsavelNome           String?
+  responsavelCpf            String?   @db.VarChar(11) // só dígitos
+  responsavelDataNascimento DateTime? @db.Date
+  responsavelCep            String?   @db.VarChar(8)
+  responsavelLogradouro     String?
+  responsavelNumero         String?   @db.VarChar(20)
+  responsavelComplemento    String?
+  responsavelBairro         String?
+  responsavelCidade         String?
+  responsavelUf             String?   @db.VarChar(2)
+  responsavelEmail          String?
+  responsavelTelefone       String?   @db.VarChar(11) // DDD + número, só dígitos
+  responsavelCargo          String?
+  responsavelDataEntrada    DateTime? @db.Date
+  responsavelDataSaida      DateTime? @db.Date
+
+  // Termo de Ciência e Notificação — PDF no próprio banco, como o estatuto da
+  // EntidadeBeneficiaria: `termoCienciaArquivo` fica fora do select padrão e da
+  // trilha de auditoria.
+  termoCienciaArquivo        Bytes?
+  termoCienciaArquivoChave   String? // chave do arquivo no R2 (armazenamento/arquivos.ts); com ela, termoCienciaArquivo fica nulo
+  termoCienciaArquivoNome    String?
+  termoCienciaArquivoTamanho Int?
+
+  // O ajuste celebrado — o instrumento assinado em si. Colunas próprias, e não
+  // uma tabela de documentos: são dois anexos fixos e nomeados, cada um com o
+  // seu lugar na tela. Uma tabela genérica só se paga quando o usuário puder
+  // criar tipos novos, e aqui ele não pode — quem define são os manuais.
+  ajusteAssinadoArquivo        Bytes?
+  ajusteAssinadoArquivoChave   String? // chave do arquivo no R2 (armazenamento/arquivos.ts); com ela, ajusteAssinadoArquivo fica nulo
+  ajusteAssinadoArquivoNome    String?
+  ajusteAssinadoArquivoTamanho Int?
+
+  // Publicação do ajuste
+  publicacaoLocal String?
+  publicacaoLink  String?
+  publicacaoData  DateTime? @db.Date
+
+  criadoPor    String?  @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  cliente              Cliente              @relation(fields: [clienteId], references: [id])
+  entidadeBeneficiaria EntidadeBeneficiaria @relation(fields: [entidadeBeneficiariaId], references: [id])
+  rateios              RateioParticipante[]
+
+  fontesRecurso    AjusteFonteRecurso[]
+  contasBancarias  AjusteContaBancaria[]
+  termosAditivos   TermoAditivo[]
+  programas        Programa[]
+  planoAplicacao   PlanoAplicacaoItem[]
+  cronograma       CronogramaDesembolsoItem[]
+  bensCedidos      BemCedidoCadastro[]
+  empenhosCadastro EmpenhoCadastro[]
+  prestacoesContas PrestacaoContas[]
+  projetos         Projeto[]
+  tarefas          Tarefa[]
+  compromissos     Compromisso[]
+  pagamentos       Pagamento[]
+  receitas         Receita[]
+  despesas         DocumentoFiscal[]
+
+  @@unique([clienteId, codigoAjuste])
+  @@index([entidadeBeneficiariaId])
+  @@index([tipoAjuste])
+}
+
+model TermoAditivo {
+  id                String    @id @default(uuid()) @db.Uuid
+  ajusteId          String    @db.Uuid
+  numero            String
+  dataAssinatura    DateTime  @db.Date
+  valorAcrescido    Decimal?  @db.Decimal(15, 2)
+  valorSuprimido    Decimal?  @db.Decimal(15, 2)
+  /// Nova data final da vigência, quando o aditivo prorroga.
+  ///
+  /// A prorrogação é o aditivo mais comum e não tinha onde ser registrada: o
+  /// ajuste guardava uma vigência que o aditivo mudava sem deixar rastro, e o
+  /// cronograma continuava desenhado para o prazo antigo.
+  novaVigenciaFinal DateTime? @db.Date
+  /// O que o aditivo alterou, em texto — o TCESP pede a descrição.
+  objeto            String?
+
+  criadoPor String? @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  ajuste    Ajuste  @relation(fields: [ajusteId], references: [id])
+
+  /// Plano e cronograma que este aditivo (re)definiu.
+  ///
+  /// A norma manda o aditivo replicar Plano de Aplicação e Cronograma, e a
+  /// razão é prática: prorrogar para 2028 cria um exercício que o plano não
+  /// tinha. Sem o vínculo, esses exercícios apareceriam do nada e ninguém
+  /// saberia por qual instrumento foram pactuados.
+  planoAplicacao PlanoAplicacaoItem[]
+  cronograma     CronogramaDesembolsoItem[]
+
+  @@index([ajusteId])
+}
+
+// Plano de Metas: Programa -> Meta (com periodicidade de aferição)
+model Programa {
+  id       String @id @default(uuid()) @db.Uuid
+  ajusteId String @db.Uuid
+  nome     String
+
+  criadoPor String? @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  ajuste    Ajuste  @relation(fields: [ajusteId], references: [id])
+  metas     Meta[]
+
+  @@unique([ajusteId, nome])
+}
+
+model Meta {
+  id         String @id @default(uuid()) @db.Uuid
+  programaId String @db.Uuid
+  codigoMeta String
+
+  /// O enunciado curto — "COMISSÃO IMPLANTADA E REUNIÕES MENSAIS REALIZADAS".
+  /// É o campo "Meta" da tela do TCESP, e é ele que aparece nas listas; a
+  /// `descricao` é o detalhamento, que só se lê ao abrir.
+  nome      String  @default("")
+  descricao String?
+
+  tipo TipoMeta @default(QUANTITATIVA)
+
+  /// Unidade de medida — "RELATÓRIO MENSAL COM INDICADOR DA CCIH".
+  ///
+  /// Nula na **qualitativa não quantificável**, que por definição não tem o que
+  /// medir. Não é campo opcional por preguiça: o manual diz que a opção nem
+  /// aparece quando esse tipo é escolhido.
+  unidadeMedida String?
+
+  periodicidade PeriodicidadeMeta @default(MENSAL)
+
+  /// Vigência da meta, que **não** é a do ajuste.
+  ///
+  /// Ela decide quantos períodos existem e quais são parciais: vigência que
+  /// começa em 01/06 com periodicidade quadrimestral tem o primeiro período de
+  /// três meses (jun–ago) e o último de um (maio). Ver `gerarPeriodos`, no
+  /// core, e `verificar:metas`.
+  vigenciaInicio DateTime? @db.Date
+  vigenciaFim    DateTime? @db.Date
+
+  criadoPor      String?             @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  programa       Programa            @relation(fields: [programaId], references: [id])
+  periodicidades MetaPeriodicidade[]
+
+  @@unique([programaId, codigoMeta])
+}
+
+/// Quanto se pretende realizar em **cada período** da meta.
+///
+/// Substitui a `quantidadePrevista` única que havia antes, e a diferença é o
+/// ponto: a aferição da prestação é por período (`RelatorioAtividadeMeta.periodo`),
+/// então um número só não tinha contra o que ser comparado. Com esta tabela, o
+/// relatório de atividades passa a ter previsto × realizado.
+///
+/// **Controle interno, não transmitido.** O TCESP recebe apenas o realizado; o
+/// pactuado já foi digitado no portal dele, no Plano de Metas do ajuste.
+model MetaPeriodicidade {
+  id     String @id @default(uuid()) @db.Uuid
+  metaId String @db.Uuid
+
+  ano     Int
+  /// 1..12 conforme a periodicidade — 12 na mensal, 3 na quadrimestral, 1 no
+  /// exercício. Quem os gera é `gerarPeriodos`, a partir da vigência.
+  periodo Int
+
+  qualificador QualificadorMeta @default(IGUAL_A)
+  /// Decimal, e não inteiro, porque nem toda meta se conta em peças — há as que
+  /// se medem em horas, toneladas ou percentual.
+  quantidade   Decimal          @db.Decimal(15, 2)
+
+  criadoPor String? @db.Uuid
+  meta      Meta    @relation(fields: [metaId], references: [id], onDelete: Cascade)
+
+  @@unique([metaId, ano, periodo])
+  @@index([metaId])
+}
+
+// Importado via CSV (PlanoAplicacaoExemplo.csv)
+model PlanoAplicacaoItem {
+  id                   String  @id @default(uuid()) @db.Uuid
+  ajusteId             String  @db.Uuid
+  /// Aditivo que definiu este item. Nulo no plano original do ajuste.
+  termoAditivoId       String? @db.Uuid
+  categoria            String // ex: RECURSOS HUMANOS
+  subcategoria         String // ex: SALÁRIOS E ORDENADOS
+  /// Categoria de Despesa AUDESP (`categoria_despesas_tipo`, 88 códigos).
+  ///
+  /// É o elo entre o plano e a execução: o plano declarado no cadastro do
+  /// ajuste é enviado ao Audesp com estas categorias, e a prestação de contas
+  /// precisa trazer as **mesmas** despesas. Sem o campo, o plano falava a
+  /// língua interna do órgão ("Salários") e a nota fiscal a do Tribunal
+  /// (código 3), e nada ligava as duas.
+  ///
+  /// Opcional: os planos importados antes deste campo não a têm, e exigi-la
+  /// agora trancaria o lançamento de quem já tem plano cadastrado.
+  categoriaDespesaTipo Int?
+  /// Posição da rubrica no quadro, como o usuário a digitou.
+  ///
+  /// Sem ela a leitura ordenava por `categoria` — alfabético —, e o plano
+  /// digitado na ordem do plano de trabalho voltava reorganizado na primeira
+  /// vez que a tela era aberta. A ordem é **dado do usuário**: o modelo de 16
+  /// seções é só uma semente, e deduzi-la do nome da categoria acertaria em
+  /// quem usa o padrão e erraria em quem não usa.
+  ///
+  /// Derivada no servidor a partir da ordem recebida, nunca enviada pelo
+  /// cliente. Todas as linhas de uma mesma rubrica (uma por mês) compartilham
+  /// o número — é o que mantém o grupo junto na leitura.
+  ///
+  /// `0` é o valor das linhas anteriores a esta coluna: elas caem no desempate
+  /// alfabético de antes, e nada se move sozinho em plano que ninguém salvou
+  /// de novo.
+  ordem                Int     @default(0)
+  ano                  Int
+  mes                  Int // normalizado 1-12
+  valor                Decimal @db.Decimal(15, 2)
+  descricao            String?
+
+  criadoPor    String?       @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  ajuste       Ajuste        @relation(fields: [ajusteId], references: [id])
+  termoAditivo TermoAditivo? @relation(fields: [termoAditivoId], references: [id])
+
+  @@index([ajusteId])
+}
+
+// Importado via CSV (CronogramaDesembolsoExemplo.csv)
+/// Cronograma de Desembolso — o Plano de Aplicação fracionado pelos meses da
+/// vigência.
+///
+/// A rubrica (categoria + subcategoria) é **opcional** porque o cronograma
+/// nasceu agregado: uma linha por mês, com o total. O CSV continua produzindo
+/// esse formato, e as importações antigas o têm. Com rubrica, a linha é o
+/// detalhamento que a tela digita — "salários em março".
+///
+/// Não é o Plano de Aplicação repetido: o plano diz **quanto por mês em média**
+/// (anual ÷ 12); o cronograma diz **quando de fato sai**, que raramente é o
+/// mesmo número doze vezes — 13º em dezembro, rescisões concentradas, reajuste
+/// a partir de maio.
+model CronogramaDesembolsoItem {
+  id             String  @id @default(uuid()) @db.Uuid
+  ajusteId       String  @db.Uuid
+  /// Aditivo que definiu este item. Nulo no cronograma original do ajuste.
+  termoAditivoId String? @db.Uuid
+  /// Nulas nas linhas agregadas (CSV e importações anteriores à digitação).
+  categoria      String?
+  subcategoria   String?
+  /// Posição da rubrica no quadro — o par do campo homônimo em
+  /// `PlanoAplicacaoItem`, e pela mesma razão. O cronograma é o plano
+  /// fracionado pelos meses: se os dois ordenassem diferente, a mesma rubrica
+  /// apareceria em posições distintas nas duas telas.
+  ordem          Int     @default(0)
+  ano            Int
+  mes            Int // normalizado 1-12
+  valor          Decimal @db.Decimal(15, 2)
+
+  criadoPor    String?       @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  ajuste       Ajuste        @relation(fields: [ajusteId], references: [id])
+  termoAditivo TermoAditivo? @relation(fields: [termoAditivoId], references: [id])
+
+  @@index([ajusteId])
+}
+
+// Importado via CSV (BensCedidosExemplo.csv)
+model BemCedidoCadastro {
+  id            String   @id @default(uuid()) @db.Uuid
+  ajusteId      String   @db.Uuid
+  identificador String // "ID" do CSV
+  data          DateTime @db.Date
+  valor         Decimal  @db.Decimal(15, 2)
+  codigo        String
+
+  criadoPor String? @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  ajuste    Ajuste  @relation(fields: [ajusteId], references: [id])
+
+  @@index([ajusteId])
+}
+
+// Empenho do cadastro do Ajuste (base para o empenho_schema.json)
+model EmpenhoCadastro {
+  id                 String   @id @default(uuid()) @db.Uuid
+  ajusteId           String   @db.Uuid
+  numeroEmpenho      String   @db.VarChar(35)
+  anoEmpenho         Int
+  retificacao        Boolean  @default(false)
+  dataEmissaoEmpenho DateTime @db.Date
+
+  criadoPor String? @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  ajuste    Ajuste  @relation(fields: [ajusteId], references: [id])
+
+  @@unique([ajusteId, numeroEmpenho, anoEmpenho])
+}
+
+// ============================================================================
+// DOMÍNIO: AUDESP FASE V — MÓDULO PRESTAÇÃO DE CONTAS (documento JSON via API)
+// ============================================================================
+
+model PrestacaoContas {
+  id                 String          @id @default(uuid()) @db.Uuid
+  ajusteId           String          @db.Uuid
+  responsavelId      String?         @db.Uuid
+  tipoDocumento      String // corresponde ao tipo do ajuste
+  ano                Int // >= 2025
+  mes                Int
+  status             StatusPrestacao @default(EM_ELABORACAO)
+  // Bloco Disponibilidades: irmão de `saldos` no JSON e OBRIGATÓRIO no schema.
+  // Fica aqui por ser um valor único da prestação, não de cada conta.
+  saldoFundoFixo     Decimal         @default(0) @db.Decimal(15, 2)
+  protocolo          String? // retornado pela API do TCESP
+  ehRetificacao      Boolean         @default(false)
+  // Declaração Negativa da prestação (manual v1.19, §2.8): ajuste sem repasse
+  // no exercício. Só descritor + código do ajuste, enviada por
+  // /f5/declaracao-negativa; os blocos ficam vazios.
+  declaracaoNegativa Boolean         @default(false)
+  dataEnvio          DateTime?
+  inconformidades    Json? // lista de erros quando REJEITADO
+  criadoPor          String?         @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  criadoEm           DateTime        @default(now())
+  atualizadoEm       DateTime        @updatedAt
+
+  ajuste      Ajuste   @relation(fields: [ajusteId], references: [id])
+  responsavel Usuario? @relation("PrestacaoResponsavel", fields: [responsavelId], references: [id])
+
+  empregados              RelacaoEmpregado[]
+  bens                    BemPrestacao[]
+  contratos               Contrato[]
+  documentosFiscais       DocumentoFiscal[]
+  pagamentos              Pagamento[]
+  disponibilidades        Disponibilidade[]
+  receitas                Receita[]
+  servidoresCedidos       ServidorCedido[]
+  descontos               Desconto[]
+  devolucoes              Devolucao[]
+  glosas                  Glosa[]
+  empenhos                EmpenhoPrestacao[]
+  repasses                RepassePrestacao[]
+  envios                  PrestacaoEnvio[]
+  metasReportadas         RelatorioAtividadeMeta[]
+  dadosGerais             DadosGeraisBeneficiaria?
+  responsaveis            ResponsaveisConcessor?
+  declaracoes             DeclaracoesPrestacao?
+  parecerConclusivo       ParecerConclusivo?
+  transparencia           Transparencia?
+  demonstracoes           DemonstracoesContabeis?
+  publicacaoParecerAta    PublicacaoParecerAta?
+  publicacaoRelAtividades PublicacaoRelatorioAtividades?
+  prestacaoEntidade       PrestacaoContasEntidade?
+  relatorioFinal          RelatorioFinal?
+  regulamentoCompras      RegulamentoCompras?
+  extratoFisicoFinanceiro ExtratoFisicoFinanceiro?
+  termoBensCedidos        TermoBensCedidos?
+  ajustesSaldo            AjustesSaldo?
+  documentosApropriados   PrestacaoDocumentoFiscal[]
+
+  @@index([responsavelId])
+  @@index([ajusteId])
+  @@index([status])
+}
+
+// Bloco 12 — Ajustes de Saldo (1:1): retificação/inclusão de repasses e
+// pagamentos de exercícios ANTERIORES (armazenados no TCESP).
+model AjustesSaldo {
+  id                    String @id @default(uuid()) @db.Uuid
+  prestacaoId           String @unique @db.Uuid
+  retificacaoRepasses   Json   @default("[]")
+  inclusaoRepasses      Json   @default("[]")
+  retificacaoPagamentos Json   @default("[]")
+  inclusaoPagamentos    Json   @default("[]")
+
+  prestacao PrestacaoContas @relation(fields: [prestacaoId], references: [id], onDelete: Cascade)
+}
+
+// Bloco 20 — Dados Gerais da Entidade Beneficiária (1:1): identificadores das
+// certidões cadastradas/concluídas no Audesp Fase V (não são certidões locais).
+model DadosGeraisBeneficiaria {
+  id                           String  @id @default(uuid()) @db.Uuid
+  prestacaoId                  String  @unique @db.Uuid
+  identCertidaoDadosGerais     String? // tipo varia por tipo de ajuste (OS/Conveniada/OSC/OSCIP)
+  identCertidaoCorpoDiretivo   String? // certidão de Corpo Diretivo (prestação de contas)
+  identCertidaoMembrosConselho String? // certidão de Conselho (prestação de contas)
+  identCertidaoResponsaveis    String? // Entidade Gerenciada - Responsáveis (só Contrato de Gestão)
+
+  prestacao PrestacaoContas @relation(fields: [prestacaoId], references: [id], onDelete: Cascade)
+}
+
+// Bloco 21 — Responsáveis e Membros do Órgão Concessor (1:1): identificadores
+// das certidões do órgão concessor no Audesp Fase V.
+model ResponsaveisConcessor {
+  id                                String  @id @default(uuid()) @db.Uuid
+  prestacaoId                       String  @unique @db.Uuid
+  identCertidaoResponsaveis         String?
+  identCertidaoComissaoAvaliacao    String?
+  identCertidaoControleInterno      String?
+  identCertidaoFiscalizacaoExecucao String? // só Convênio, Termo de Colaboração e Fomento
+
+  prestacao PrestacaoContas @relation(fields: [prestacaoId], references: [id], onDelete: Cascade)
+}
+
+// Bloco 24 — Declarações (1:1): contratação de empresas de dirigentes/parentes.
+model DeclaracoesPrestacao {
+  id                   String   @id @default(uuid()) @db.Uuid
+  prestacaoId          String   @unique @db.Uuid
+  houveContratacao     Boolean? // empresas pertencentes a dirigentes/agentes/parentes
+  empresasPertencentes Json     @default("[]") // [{ cnpj, cpf }]
+  houveParticipacao    Boolean? // participação no quadro diretivo/administrativo
+  participacoes        Json     @default("[]") // [{ cpfDirigente, cpfsContratados: [] }]
+  comprasAdequadas     Boolean? // adequação ao regulamento (só Contrato de Gestão e Termo de Parceria)
+
+  prestacao PrestacaoContas @relation(fields: [prestacaoId], references: [id], onDelete: Cascade)
+}
+
+// Bloco 33 — Parecer Conclusivo (1:1): conclusão + 7 declarações de análise.
+model ParecerConclusivo {
+  id                   String  @id @default(uuid()) @db.Uuid
+  prestacaoId          String  @unique @db.Uuid
+  identificacaoParecer String?
+  conclusaoParecer     Int? // 1=Favorável, 2=Favorável c/ ressalvas, 3=Desfavorável
+  consideracoesParecer String? // obrigatório quando desfavorável
+  declaracoes          Json    @default("[]") // [{ tipoDeclaracao 1..7, declaracao 1..3, justificativa }]
+
+  prestacao PrestacaoContas @relation(fields: [prestacaoId], references: [id], onDelete: Cascade)
+}
+
+// Bloco 34 — Transparência (1:1): sítio na internet + requisitos LAI.
+model Transparencia {
+  id                   String   @id @default(uuid()) @db.Uuid
+  prestacaoId          String   @unique @db.Uuid
+  mantemSitio          Boolean?
+  sitios               Json     @default("[]") // string[] (URLs)
+  requisitos781        Json     @default("[]") // [{ requisito 1..8, atende }] (Arts. 7º e 8º §1º)
+  requisitos83         Json     @default("[]") // [{ requisito 1..6, atende }] (Art. 8º §3º)
+  requisitosDivulgacao Json     @default("[]") // [{ requisito 1..10, atende }] (Divulgação)
+
+  prestacao PrestacaoContas @relation(fields: [prestacaoId], references: [id], onDelete: Cascade)
+}
+
+// Publicação (subestrutura reusada): { tipoVeiculo 1..10, nomeVeiculo, dataPublicacao, enderecoInternet }
+
+// Bloco 28 — Demonstrações Contábeis (1:1).
+model DemonstracoesContabeis {
+  id                  String   @id @default(uuid()) @db.Uuid
+  prestacaoId         String   @unique @db.Uuid
+  publicacoes         Json     @default("[]") // [{ tipoVeiculo, nomeVeiculo, dataPublicacao, enderecoInternet }]
+  respNumeroCrc       String?
+  respCpf             String?
+  respSituacaoRegular Boolean?
+
+  prestacao PrestacaoContas @relation(fields: [prestacaoId], references: [id], onDelete: Cascade)
+}
+
+// Bloco 29 — Publicações de Parecer ou Ata (1:1): itens por tipo (1..4).
+model PublicacaoParecerAta {
+  id          String @id @default(uuid()) @db.Uuid
+  prestacaoId String @unique @db.Uuid
+  itens       Json   @default("[]") // [{ tipoParecerAta 1..4, houvePublicacao, publicacoes[], conclusaoParecer 1..5 }]
+
+  prestacao PrestacaoContas @relation(fields: [prestacaoId], references: [id], onDelete: Cascade)
+}
+
+// Bloco 30 — Publicação do Relatório de Atividades (1:1; só Contrato de Gestão).
+model PublicacaoRelatorioAtividades {
+  id                       String   @id @default(uuid()) @db.Uuid
+  prestacaoId              String   @unique @db.Uuid
+  houvePublicacaoExercicio Boolean?
+  publicacoes              Json     @default("[]")
+
+  prestacao PrestacaoContas @relation(fields: [prestacaoId], references: [id], onDelete: Cascade)
+}
+
+// Bloco 32 — Prestação de Contas da Entidade Beneficiária (1:1): 3 datas.
+model PrestacaoContasEntidade {
+  id                       String  @id @default(uuid()) @db.Uuid
+  prestacaoId              String  @unique @db.Uuid
+  dataPrestacao            String? // ISO 'YYYY-MM-DD'
+  periodoReferenciaInicial String?
+  periodoReferenciaFinal   String?
+
+  prestacao PrestacaoContas @relation(fields: [prestacaoId], references: [id], onDelete: Cascade)
+}
+
+// Blocos 25/26/27 — Relatório Final da fiscalização (mesma estrutura; só um se
+// aplica por tipo: Comissão de Avaliação (CG), Governamental (Convênio) ou
+// Monitoramento e Avaliação (Colaboração/Fomento)).
+model RelatorioFinal {
+  id            String   @id @default(uuid()) @db.Uuid
+  prestacaoId   String   @unique @db.Uuid
+  houveEmissao  Boolean?
+  conclusao     Int? // 1=Favorável s/ ressalvas, 2=c/ ressalvas, 3=Desfavorável
+  justificativa String? // obrigatório se desfavorável
+
+  prestacao PrestacaoContas @relation(fields: [prestacaoId], references: [id], onDelete: Cascade)
+}
+
+// Bloco 22 — Publicação do Regulamento de Compras (1:1; só Contrato de Gestão).
+model RegulamentoCompras {
+  id                      String   @id @default(uuid()) @db.Uuid
+  prestacaoId             String   @unique @db.Uuid
+  houvePublicacaoInicial  Boolean?
+  publicacoesInicial      Json     @default("[]")
+  houveAlteracao          Boolean?
+  houvePublicacaoAlterado Boolean?
+  publicacoesAlteracao    Json     @default("[]")
+
+  prestacao PrestacaoContas @relation(fields: [prestacaoId], references: [id], onDelete: Cascade)
+}
+
+// Bloco 23 — Publicação do Extrato de Execução Física e Financeira (1:1; só Termo de Parceria).
+model ExtratoFisicoFinanceiro {
+  id                    String   @id @default(uuid()) @db.Uuid
+  prestacaoId           String   @unique @db.Uuid
+  haExtrato             Boolean?
+  extratoConformeModelo Boolean?
+  publicacoes           Json     @default("[]")
+
+  prestacao PrestacaoContas @relation(fields: [prestacaoId], references: [id], onDelete: Cascade)
+}
+
+// Bloco 31 — Termo da Relação de Bens Cedidos (1:1; só Contrato de Gestão).
+model TermoBensCedidos {
+  id                   String   @id @default(uuid()) @db.Uuid
+  prestacaoId          String   @unique @db.Uuid
+  termoCessaoPermissao Boolean?
+
+  prestacao PrestacaoContas @relation(fields: [prestacaoId], references: [id], onDelete: Cascade)
+}
+
+model RelacaoEmpregado {
+  id                String    @id @default(uuid()) @db.Uuid
+  prestacaoId       String    @db.Uuid
+  cpf               String    @db.VarChar(11)
+  dataAdmissao      DateTime  @db.Date
+  dataDemissao      DateTime? @db.Date
+  cbo               String    @db.VarChar(6)
+  cns               String?   @db.VarChar(15) // obrigatório p/ médicos (CBO subgrupo 225)
+  salarioContratual Decimal   @db.Decimal(15, 2)
+  periodos          Json // [{ mes, carga_horaria, remuneracao_bruta }]
+
+  criadoPor String?         @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  prestacao PrestacaoContas @relation(fields: [prestacaoId], references: [id])
+
+  @@unique([prestacaoId, cpf, dataAdmissao])
+}
+
+model BemPrestacao {
+  id               String   @id @default(uuid()) @db.Uuid
+  prestacaoId      String   @db.Uuid
+  categoria        String // MOVEL_ADQUIRIDO, MOVEL_CEDIDO, MOVEL_BAIXADO, IMOVEL_*...
+  numeroPatrimonio String?
+  descricao        String
+  data             DateTime @db.Date // aquisição/cessão/baixa conforme categoria
+  valor            Decimal? @db.Decimal(15, 2) // valor_cessao obrigatório p/ móvel cedido
+
+  criadoPor String?         @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  prestacao PrestacaoContas @relation(fields: [prestacaoId], references: [id])
+
+  @@index([prestacaoId])
+}
+
+model Contrato {
+  id                       String        @id @default(uuid()) @db.Uuid
+  prestacaoId              String        @db.Uuid
+  numero                   String
+  credorTipoDoc            TipoDocumento
+  credorNumeroDoc          String
+  credorNome               String?
+  dataAssinatura           DateTime      @db.Date
+  vigenciaTipo             TipoVigencia
+  vigenciaDataInicial      DateTime      @db.Date
+  vigenciaDataFinal        DateTime?     @db.Date
+  objeto                   String
+  naturezaContratacao      Int[]
+  naturezaOutro            String?
+  criterioSelecao          Int?
+  criterioSelecaoOutro     String?
+  artigoRegulamentoCompras String?
+  valorMontante            Decimal       @db.Decimal(15, 2)
+  valorTipo                Int?
+  // Classificacao da despesa contratada. Preenchida uma vez aqui, o documento
+  // fiscal a herda ao apontar para este contrato — em vez de reclassificar
+  // nota a nota, com o risco de duas notas do mesmo contrato divergirem.
+  categoriaDespesaTipo     Int?
+  propostaCategoria        String?
+  propostaSubcategoria     String?
+
+  criadoPor             String?                    @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  prestacao             PrestacaoContas            @relation(fields: [prestacaoId], references: [id])
+  documentosFiscais     DocumentoFiscal[]
+  documentosApropriados PrestacaoDocumentoFiscal[]
+
+  @@unique([prestacaoId, numero, dataAssinatura, credorTipoDoc, credorNumeroDoc])
+}
+
+/// A nota fiscal é do **órgão**, não da prestação de contas.
+///
+/// Era filha da prestação, e isso invertia o mundo real: o órgão lança a
+/// despesa quando ela acontece, e a prestação é o retrato disso num exercício.
+/// A inversão tinha custo concreto — a mesma conta de luz rateada entre cinco
+/// ajustes era digitada cinco vezes, e a trava de duplicidade, sendo por
+/// prestação, nunca impediu isso.
+///
+/// Agora a nota é lançada uma vez em Execução → Financeiro → Despesas, e
+/// `PrestacaoDocumentoFiscal` diz quais prestações a apropriam e em que
+/// percentual. O valor bruto continua cheio na nota: é assim que o TCESP o
+/// recebe, com o `rateio_percentual` ao lado.
+///
+/// **Migração em fases** (a mesma disciplina do multi-tenant): `prestacaoId`
+/// segue aqui, opcional, até o backfill criar as linhas de ligação. Enquanto
+/// as duas formas convivem, nada quebra; a remoção é o último passo.
+model DocumentoFiscal {
+  id          String  @id @default(uuid()) @db.Uuid
+  /// Órgão dono da nota.
+  clienteId   String  @db.Uuid
+  /// @deprecated Vínculo antigo, substituído por `PrestacaoDocumentoFiscal`.
+  /// Continua preenchido durante a migração e sai na fase final.
+  prestacaoId String? @db.Uuid
+
+  /// A parceria de que esta despesa é.
+  ///
+  /// A Execução passou a acontecer **dentro de um ajuste**: antes o lançamento
+  /// nascia solto e só ganhava dono quando alguma prestação o apropriava, o que
+  /// permitia a despesa de uma parceria entrar na prestação de outra.
+  ///
+  /// **Nulo na nota rateada**, e não por omissão: ela é de vários ajustes ao
+  /// mesmo tempo, e quem diz de quais é o quadro do rateio (`rateioId`). Uma
+  /// coluna só não comporta isso, e duplicar a nota por ajuste faria o mesmo
+  /// documento fiscal existir várias vezes — que é justamente o que o
+  /// `@@unique` de número+credor existe para impedir.
+  ajusteId             String?              @db.Uuid
+  numero               String
+  credorTipoDoc        TipoDocumento
+  credorNumeroDoc      String
+  credorNome           String?
+  // Número do contrato, como esta nota o declara. Continua sendo **fotografia**,
+  // e não derivado do cadastro: renumerar um contrato lá não pode reescrever o
+  // que a nota disse na época. É preenchido a partir do cadastro escolhido.
+  contratoNumero       String?
+  // Contrato do **cadastro do órgão** (Cadastro → Contratos) de onde a nota
+  // veio. Nasceu como texto livre digitado: dois lançamentos da mesma despesa
+  // escreviam "12/2025" e "012/2025", e nada os reunia. O vínculo é o que
+  // permite, do contrato, alcançar as notas — e conferir se o credor bate.
+  contratoFirmadoId    String?              @db.Uuid
+  // Contrato da prestação a que esta nota se refere.
+  //
+  // É o que permite herdar as categorias e controlar o saldo do contrato. Também
+  // é o que torna possível emitir `identificacao_contrato` no envio: o schema
+  // exige número, data de assinatura e credor juntos, e o número solto do campo
+  // `contratoNumero` nunca deu para montar o objeto — por isso ele nunca foi
+  // transmitido.
+  contratoId           String?              @db.Uuid
+  descricao            String
+  dataEmissao          DateTime             @db.Date
+  estadoEmissor        Int?
+  valorBruto           Decimal              @db.Decimal(15, 2)
+  valorEncargos        Decimal              @default(0) @db.Decimal(15, 2) // >=0 e < valorBruto — é o valor_encargos do envio
+  // Qual retenção o valor acima representa. Opcional: os documentos gravados
+  // antes deste campo têm valor e nenhum tipo.
+  retencaoTipo         TipoRetencao?
+  // Opcional: os documentos gravados antes deste campo não têm espécie, e
+  // exigi-la agora obrigaria a reeditar todos eles para salvar qualquer outra
+  // alteração. Não é dado que o TCESP cobre.
+  tipoDocumento        TipoDocumentoFiscal?
+  categoriaDespesaTipo Int
+
+  /// Esta "nota" é uma **folha de pagamento**.
+  ///
+  /// A folha não tem documento fiscal: a síntese das regras é explícita em
+  /// que ela vai **só no bloco Pagamentos**, pelo líquido, com número 9999, e
+  /// que não se deve registrá-la em Documentos Fiscais nem inventar número
+  /// fictício. Era o que acontecia na prática — a folha era lançada como
+  /// despesa com um número inventado ("Folha Abril 2026") e o CNPJ da própria
+  /// entidade como credor, porque é despesa e precisa existir no plano, nos
+  /// relatórios e na conciliação.
+  ///
+  /// Com a marca, as duas coisas passam a ser verdade ao mesmo tempo: a
+  /// despesa existe aqui dentro, com o número que o operador reconhece, e
+  /// **não é emitida** no bloco `documentos_fiscais`; o pagamento dela sai
+  /// com número 9999 e sem credor, como a folha avulsa.
+  ///
+  /// Por isso o credor é dispensado quando ela é `true` — e só então.
+  folhaPagamento       Boolean @default(false)
+  // Rubrica do Plano de Aplicação do ajuste — CONTROLE INTERNO, não transmitida.
+  //
+  // Guardada como TEXTO, e não como chave para PlanoAplicacaoItem, porque a
+  // reimportação do CSV apaga e recria todos os itens do plano: uma FK ficaria
+  // pendurada na primeira reimportação. O par categoria+subcategoria é o que
+  // identifica a rubrica, e sobrevive à troca das linhas.
+  propostaCategoria    String?
+  propostaSubcategoria String?
+
+  // Digitalização da própria nota, para conferência da Comissão de
+  // Fiscalização. Bytes no banco, como os demais anexos: o disco do Render é
+  // efêmero, e um arquivo que some depois do deploy é pior que não guardá-lo.
+  //
+  // `arquivo` fica FORA do select padrão e da auditoria — carregá-lo na
+  // listagem traria megabytes por linha, e o diff da trilha gravaria o PDF
+  // inteiro a cada alteração.
+  arquivo           Bytes?
+  arquivoChave      String? // chave do arquivo no R2 (armazenamento/arquivos.ts); com ela, arquivo fica nulo
+  arquivoNome       String?
+  arquivoTamanho    Int?
+  arquivoEnviadoEm  DateTime?
+  // Metodo de rateio aplicado a esta nota. UM so, por construcao: uma chave
+  // estrangeira nao permite dois (o §12 da especificacao sai de graca).
+  //
+  // `rateioPercentual` continua gravado e passa a ser o percentual APLICADO —
+  // fotografia do calculo no momento do lancamento. Editar o rateio meses
+  // depois nao pode mexer numa nota ja transmitida.
+  rateioId          String?   @db.Uuid
+  rateioProveniente Boolean   @default(false)
+  rateioPercentual  Decimal?  @db.Decimal(5, 2)
+
+  // Texto normalizado para a busca global: nome do credor e descrição. O
+  // **número** da nota e o documento do credor ficam de fora daqui e são
+  // procurados direto nas colunas — são dígitos, e normalizá-los junto do
+  // texto faria "123" casar com qualquer descrição que contivesse 123.
+  buscaTexto String @default("")
+
+  criadoPor       String?                    @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  cliente         Cliente                    @relation(fields: [clienteId], references: [id])
+  ajuste          Ajuste?                    @relation(fields: [ajusteId], references: [id])
+  prestacao       PrestacaoContas?           @relation(fields: [prestacaoId], references: [id])
+  contrato        Contrato?                  @relation(fields: [contratoId], references: [id])
+  contratoFirmado ContratoFirmado?           @relation(fields: [contratoFirmadoId], references: [id])
+  rateio          Rateio?                    @relation(fields: [rateioId], references: [id])
+  pagamentos      Pagamento[]
+  glosas          Glosa[]
+  prestacoes      PrestacaoDocumentoFiscal[]
+  retencoes       RetencaoDocumentoFiscal[]
+  anexos          Anexo[]
+
+  // A nota passa a ser única **no órgão**, não na prestação. É a trava que
+  // faltava: a mesma nota lançada em duas prestações nunca conflitava, e era
+  // exatamente isso que o rateio manual produzia.
+  //
+  // Convive com a chave antiga durante a migração, como as chaves do
+  // multi-tenant: com `clienteId` nulo, o Postgres não considera conflito, e
+  // quem segura a duplicidade continua sendo a de baixo.
+  @@unique([clienteId, numero, credorTipoDoc, credorNumeroDoc])
+  @@unique([prestacaoId, numero, credorTipoDoc, credorNumeroDoc])
+  @@index([clienteId, dataEmissao])
+  @@index([clienteId, buscaTexto])
+  /// A Execução lista a despesa por ajuste; sem isto varreria a tabela.
+  @@index([ajusteId])
+}
+
+/// Quanto de uma nota fiscal entra numa prestação de contas.
+///
+/// A tabela existe porque uma nota rateada — luz, aluguel, contador — se
+/// divide entre vários ajustes, e cada ajuste presta contas separadamente. Sem
+/// ela, a única saída era lançar a mesma nota uma vez por ajuste.
+///
+/// `percentual` é **fotografia**: o cálculo do rateio no momento em que a nota
+/// foi apropriada. Editar o método de rateio meses depois não pode mexer numa
+/// prestação já transmitida.
+/// Conta bancária do órgão — o cadastro central.
+///
+/// Antes, a mesma conta era digitada em três lugares: na lista do Ajuste, no
+/// pagamento e no extrato importado. Três digitações do mesmo número é um
+/// dígito trocado esperando para acontecer — e quando acontece, o extrato
+/// simplesmente deixa de casar, sem erro nenhum.
+///
+/// Aqui ela é cadastrada uma vez. O Ajuste **escolhe** dela e acrescenta o que
+/// é dele (a fonte de recurso que entra na conta); a conciliação a reconhece
+/// pelo número e passa a exibir o apelido em vez de "001 / 1234 / 56789-0".
+///
+/// O `apelido` é o que resolve a leitura: "Repasse Saúde 2026" diz numa olhada
+/// o que três números não dizem.
+model ContaBancaria {
+  id               String  @id @default(uuid()) @db.Uuid
+  clienteId        String  @db.Uuid
+  banco            Int
+  agencia          String
+  conta            String
+  /// 1 = Conta Corrente, 2 = Investimento (tabela oficial `conta_tipo`).
+  ///
+  /// Faz parte da identidade: corrente e aplicação da mesma conta compartilham
+  /// número, e é o par conta+tipo que as distingue — como já vale no Ajuste e
+  /// em `Disponibilidade`.
+  contaTipo        Int?
+  // A fonte de recurso que entra nesta conta.
+  //
+  // Opcional no banco, exigida no cadastro: as contas gravadas antes desta
+  // regra nao tem, e recusa-las na leitura esconderia conta que hoje aparece.
+  // Quem cobra e o caso de uso, na primeira edicao.
+  fonteRecursoTipo Int?
+  apelido          String?
+  observacao       String?
+  // Texto normalizado (sem acento/caixa) para a busca global — o apelido é o
+  // que se digita: "Repasse Saúde" diz numa olhada o que três números não dizem.
+  buscaTexto       String  @default("")
+  ativo            Boolean @default(true)
+
+  criadoPor    String?  @db.Uuid
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  cliente      Cliente               @relation(fields: [clienteId], references: [id])
+  contasAjuste AjusteContaBancaria[]
+  receitas     Receita[]
+
+  @@unique([clienteId, banco, agencia, conta, contaTipo])
+  @@index([clienteId])
+  @@index([clienteId, buscaTexto])
+}
+
+enum TipoLancamentoExtrato {
+  CREDITO
+  DEBITO
+}
+
+/// Uma linha do extrato bancário, importada de OFX.
+///
+/// O extrato é gravado, e não apenas lido de passagem, porque a conciliação é
+/// um **estado**: o que já foi conferido precisa continuar conferido no mês
+/// seguinte, e o que foi marcado como tarifa não pode voltar a pedir atenção a
+/// cada importação.
+///
+/// `fitId` é o identificador que o banco dá à transação, e é ele que torna a
+/// reimportação segura: reimportar o mesmo arquivo — ou um período que se
+/// sobrepõe ao anterior, que é o caso comum — não duplica nada.
+model LancamentoExtrato {
+  id        String @id @default(uuid()) @db.Uuid
+  clienteId String @db.Uuid
+
+  /// Conta de onde veio o extrato. Guardada por extenso, e não por chave para
+  /// `AjusteContaBancaria`: o extrato é do banco e existe mesmo que a conta
+  /// saia do cadastro do ajuste depois.
+  banco   Int?
+  agencia String?
+  conta   String?
+
+  fitId     String
+  data      DateTime              @db.Date
+  valor     Decimal               @db.Decimal(15, 2)
+  tipo      TipoLancamentoExtrato
+  descricao String
+
+  /// O lançamento do sistema a que esta linha corresponde. Um dos dois, nunca
+  /// os dois: débito casa com pagamento, crédito com receita.
+  pagamentoId  String?   @db.Uuid
+  receitaId    String?   @db.Uuid
+  conciliadoEm DateTime?
+
+  /// Linha que não tem par no sistema e não deve ter: tarifa, rendimento,
+  /// transferência entre contas próprias. Sem isto, elas voltariam a pedir
+  /// conciliação a cada abertura da tela, e o usuário aprenderia a ignorar a
+  /// lista inteira.
+  ignorado   Boolean @default(false)
+  observacao String?
+
+  criadoPor String?    @db.Uuid
+  cliente   Cliente    @relation(fields: [clienteId], references: [id])
+  pagamento Pagamento? @relation(fields: [pagamentoId], references: [id])
+  receita   Receita?   @relation(fields: [receitaId], references: [id])
+
+  /// A chave da idempotência. Inclui a conta porque bancos diferentes podem
+  /// repetir o FITID entre si.
+  @@unique([clienteId, banco, agencia, conta, fitId])
+  @@index([clienteId, data])
+}
+
+/// Guia de recolhimento das retenções (DARF, guia de ISSQN, etc.).
+///
+/// A nota fiscal é paga pelo **líquido**: o bruto menos a retenção. O valor
+/// retido fica com a entidade e é recolhido depois, numa **guia única por
+/// tributo**, reunindo todas as notas do mês. Sem este registro, o dinheiro
+/// retido desaparecia do sistema entre o pagamento da nota e o recolhimento —
+/// e a diferença aparecia na conciliação sem explicação.
+///
+/// A competência é a do **pagamento** da nota, não a da emissão: retém-se ao
+/// pagar. Nota emitida em março e paga em abril entra na guia de abril.
+///
+/// Uma guia por órgão, tributo e competência — é assim que ela é emitida e
+/// paga. Quais notas a compõem não é gravado: sai da consulta, e recalcular
+/// mostra a composição real mesmo depois de alguém corrigir uma nota.
+model GuiaRecolhimento {
+  id              String       @id @default(uuid()) @db.Uuid
+  clienteId       String       @db.Uuid
+  tipo            TipoRetencao
+  /// Competência: ano e mês em que as notas foram pagas.
+  ano             Int
+  mes             Int
+  /// Valor da guia. Gravado, e não derivado: a guia é um documento com um
+  /// número que foi pago — corrigir uma nota depois não reescreve o que já
+  /// se recolheu.
+  valor           Decimal      @db.Decimal(15, 2)
+  dataVencimento  DateTime?    @db.Date
+  /// Nula enquanto a guia não foi paga. É o que separa "a recolher" de
+  /// "recolhida".
+  dataPagamento   DateTime?    @db.Date
+  numeroDocumento String?      @db.VarChar(60)
+  observacao      String?
+  // Texto normalizado para a busca global. Inclui o **tipo** (INSS, IRRF…),
+  // que é como a guia é chamada na conversa — ninguém diz "a retenção do
+  // código 1", diz "a guia do INSS de março".
+  buscaTexto      String       @default("")
+
+  criadoPor String? @db.Uuid
+  cliente   Cliente @relation(fields: [clienteId], references: [id])
+
+  @@unique([clienteId, tipo, ano, mes])
+  @@index([clienteId, ano, mes])
+  @@index([clienteId, buscaTexto])
+}
+
+/// Que papel o anexo cumpre. Enumerado porque a tela agrupa por ele e porque
+/// "o recibo" e "a nota" respondem a perguntas diferentes na fiscalização.
+enum TipoAnexo {
+  DOCUMENTO_FISCAL
+  RECIBO
+  DOCUMENTO_AUXILIAR // laudo, parecer, relatório
+  COMPROVANTE_PAGAMENTO
+}
+
+/// Os arquivos da despesa e do pagamento.
+///
+/// Uma tabela para os dois donos, e não colunas em cada model: a despesa tem
+/// três papéis de anexo e o pagamento tem um, e o auxiliar é naturalmente
+/// múltiplo (o laudo **e** o parecer). Em colunas seriam doze campos na nota
+/// para guardar, na prática, uma lista.
+///
+/// `conteudo` fica no banco, como os demais anexos do sistema: o disco da
+/// hospedagem é efêmero, e arquivo que some depois de um deploy é pior que
+/// arquivo que não se guardou. Ele nunca entra no `select` padrão — carregá-lo
+/// numa listagem traria megabytes por linha.
+///
+/// **Exatamente um dono.** Os dois campos são opcionais porque o Prisma não
+/// expressa "um ou outro"; quem garante é o caso de uso. Anexo sem dono seria
+/// arquivo órfão ocupando banco sem tela que o mostre.
+model Anexo {
+  id                String    @id @default(uuid()) @db.Uuid
+  tipo              TipoAnexo
+  documentoFiscalId String?   @db.Uuid
+  pagamentoId       String?   @db.Uuid
+  nome              String
+  tamanho           Int
+  conteudo          Bytes?
+  chave             String? // chave do arquivo no R2 (armazenamento/arquivos.ts); com ela, conteudo fica nulo
+  enviadoEm         DateTime  @default(now())
+  criadoPor         String?   @db.Uuid
+
+  documentoFiscal DocumentoFiscal? @relation(fields: [documentoFiscalId], references: [id], onDelete: Cascade)
+  pagamento       Pagamento?       @relation(fields: [pagamentoId], references: [id], onDelete: Cascade)
+
+  @@index([documentoFiscalId])
+  @@index([pagamentoId])
+}
+
+/// As retenções de uma nota, uma linha por tributo.
+///
+/// Uma nota de serviço costuma reter IRRF, PIS, COFINS e CSLL ao mesmo tempo —
+/// o campo único do `DocumentoFiscal` obrigava a somar tudo num valor só e
+/// escolher um tipo, e a guia de recolhimento saía atribuindo o total ao
+/// tributo errado.
+///
+/// `DocumentoFiscal.valorEncargos` **continua existindo e continua sendo o
+/// total**: é ele que o TCESP recebe como `valor_encargos`, e é contra ele que
+/// a validação compara o valor bruto. Aqui mora o detalhamento, que é nosso —
+/// o Tribunal não o pede, mas é o que permite recolher cada tributo na guia
+/// certa. O caso de uso mantém os dois coerentes: o total é a soma.
+model RetencaoDocumentoFiscal {
+  id                String       @id @default(uuid()) @db.Uuid
+  documentoFiscalId String       @db.Uuid
+  tipo              TipoRetencao
+  valor             Decimal      @db.Decimal(15, 2)
+
+  documentoFiscal DocumentoFiscal @relation(fields: [documentoFiscalId], references: [id], onDelete: Cascade)
+
+  // O mesmo tributo duas vezes na mesma nota não é retenção nova, é a mesma
+  // com o valor partido — e partida ela não fecha com a guia.
+  @@unique([documentoFiscalId, tipo])
+}
+
+model PrestacaoDocumentoFiscal {
+  id                String  @id @default(uuid()) @db.Uuid
+  prestacaoId       String  @db.Uuid
+  documentoFiscalId String  @db.Uuid
+  /// Parcela desta nota que cabe a esta prestação. 100 quando não há rateio.
+  percentual        Decimal @default(100) @db.Decimal(5, 2)
+  /// Contrato **desta prestação** a que a nota se refere.
+  ///
+  /// Fica aqui, e não na nota, porque `Contrato` é um bloco da prestação: uma
+  /// nota que alimenta três prestações se refere a três contratos distintos,
+  /// um em cada. É daqui que sai o `identificacao_contrato` do envio.
+  contratoId        String? @db.Uuid
+  criadoPor         String? @db.Uuid
+
+  prestacao       PrestacaoContas @relation(fields: [prestacaoId], references: [id], onDelete: Cascade)
+  documentoFiscal DocumentoFiscal @relation(fields: [documentoFiscalId], references: [id], onDelete: Cascade)
+  contrato        Contrato?       @relation(fields: [contratoId], references: [id])
+
+  @@unique([prestacaoId, documentoFiscalId])
+  @@index([documentoFiscalId])
+}
+
+/// **Em migração para Execução → Financeiro.**
+///
+/// O lançamento é do órgão, e a prestação de contas apenas se apropria dele —
+/// o dinheiro entra (ou sai) quando entra, e a prestação é o retrato disso num
+/// exercício. Daí os três campos abaixo:
+///
+/// - `clienteId` — o órgão dono, e a raiz de tenant;
+/// - `ajusteId` — a parceria a que o lançamento pertence, que antes se
+///   alcançava só pela prestação;
+/// - `prestacaoId` — agora **opcional**: nulo enquanto ninguém o apropriou.
+///   A escolha é explícita, feita na aba da prestação.
+///
+/// Os três nascem opcionais e assim ficam até o backfill; é a mesma disciplina
+/// do multi-tenant, e do que já foi feito com o documento fiscal.
+model Pagamento {
+  id                String        @id @default(uuid()) @db.Uuid
+  clienteId         String        @db.Uuid
+  ajusteId          String?       @db.Uuid
+  prestacaoId       String?       @db.Uuid
+  documentoFiscalId String?       @db.Uuid // null p/ Folha Ordinária (nº 9999)
+  dataPagamento     DateTime      @db.Date
+  valor             Decimal       @db.Decimal(15, 2)
+  fonteRecursoTipo  Int
+  meioPagamento     MeioPagamento
+  banco             Int?
+  agencia           Int?
+  contaCorrente     String?
+  numeroTransacao   String?       @db.VarChar(40)
+
+  criadoPor          String?             @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  cliente            Cliente             @relation(fields: [clienteId], references: [id])
+  ajuste             Ajuste?             @relation(fields: [ajusteId], references: [id])
+  prestacao          PrestacaoContas?    @relation(fields: [prestacaoId], references: [id])
+  documentoFiscal    DocumentoFiscal?    @relation(fields: [documentoFiscalId], references: [id])
+  lancamentosExtrato LancamentoExtrato[]
+  anexos             Anexo[]
+
+  @@index([documentoFiscalId])
+  @@index([prestacaoId])
+  // Pagamento era a **única raiz de tenant sem índice por `clienteId`** — e é a
+  // tabela mais lida do Financeiro. Toda consulta da tela passa pelo recorte de
+  // órgão que a extension acrescenta, e sem isto varria a tabela inteira.
+  // O par com a data serve à mesma consulta, que ordena por ela.
+  @@index([clienteId, dataPagamento])
+  // `listarCandidatos` filtra por ajuste (ou sem ajuste) ao montar a prestação.
+  // É o espelho do índice que `Receita` já tinha para a mesma pergunta.
+  @@index([ajusteId])
+}
+
+model Disponibilidade {
+  id            String  @id @default(uuid()) @db.Uuid
+  prestacaoId   String  @db.Uuid
+  banco         Int
+  agencia       Int
+  conta         String
+  contaTipo     Int
+  saldoBancario Decimal @db.Decimal(15, 2)
+  saldoContabil Decimal @db.Decimal(15, 2)
+
+  criadoPor String?         @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  prestacao PrestacaoContas @relation(fields: [prestacaoId], references: [id])
+
+  @@unique([prestacaoId, banco, agencia, conta, contaTipo])
+}
+
+/// **Em migração para Execução → Financeiro.**
+///
+/// O lançamento é do órgão, e a prestação de contas apenas se apropria dele —
+/// o dinheiro entra (ou sai) quando entra, e a prestação é o retrato disso num
+/// exercício. Daí os três campos abaixo:
+///
+/// - `clienteId` — o órgão dono, e a raiz de tenant;
+/// - `ajusteId` — a parceria a que o lançamento pertence, que antes se
+///   alcançava só pela prestação;
+/// - `prestacaoId` — agora **opcional**: nulo enquanto ninguém o apropriou.
+///   A escolha é explícita, feita na aba da prestação.
+///
+/// Os três nascem opcionais e assim ficam até o backfill; é a mesma disciplina
+/// do multi-tenant, e do que já foi feito com o documento fiscal.
+model Receita {
+  id               String    @id @default(uuid()) @db.Uuid
+  clienteId        String    @db.Uuid
+  ajusteId         String?   @db.Uuid
+  prestacaoId      String?   @db.Uuid
+  tipo             String // REPASSE_RECEBIDO, APLIC_FINANC_*, OUTRA, RECURSO_PROPRIO
+  descricao        String?
+  dataPrevista     DateTime? @db.Date
+  dataRepasse      DateTime? @db.Date
+  fonteRecursoTipo Int?
+  valor            Decimal   @db.Decimal(15, 2)
+
+  /// A conta do cadastro em que o dinheiro entrou.
+  ///
+  /// É ela que **carrega a fonte de recurso**: escolhida a conta, a fonte vem
+  /// junto, e o formulário deixou de perguntar as duas coisas. A fonte é
+  /// obrigatória em `repasses_recebidos` no schema oficial, e o `limpo()` do
+  /// montador remove nulos — receita sem fonte saía do JSON e era rejeitada.
+  ///
+  /// Opcional porque os lançamentos anteriores a esta tela não a têm.
+  contaBancariaId String? @db.Uuid
+
+  // Identificação bancária — CONTROLE INTERNO, não transmitida.
+  // O bloco "receitas" do schema v1.14 é um objeto de totais com
+  // additionalProperties: false em todos os níveis: não há onde declarar banco.
+  // Quem leva os dados bancários ao TCESP é o bloco "repasses", que os exige.
+  // Estes campos existem para conciliação do órgão e o montador não os emite.
+  //
+  // Continuam preenchidos mesmo com `contaBancariaId`, e de propósito: são
+  // **fotografia**, como o percentual do rateio na nota. Editar a conta depois
+  // não pode reescrever um lançamento já feito — a prestação é registro
+  // histórico.
+  banco           Int?
+  agencia         Int?
+  contaCorrente   String?
+  numeroTransacao String? @db.VarChar(40)
+
+  criadoPor          String?             @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  cliente            Cliente             @relation(fields: [clienteId], references: [id])
+  ajuste             Ajuste?             @relation(fields: [ajusteId], references: [id])
+  prestacao          PrestacaoContas?    @relation(fields: [prestacaoId], references: [id])
+  contaBancaria      ContaBancaria?      @relation(fields: [contaBancariaId], references: [id])
+  lancamentosExtrato LancamentoExtrato[]
+
+  @@index([prestacaoId])
+  @@index([clienteId, dataRepasse])
+  @@index([ajusteId])
+}
+
+model ServidorCedido {
+  id                String    @id @default(uuid()) @db.Uuid
+  prestacaoId       String    @db.Uuid
+  cpf               String    @db.VarChar(11)
+  dataInicialCessao DateTime  @db.Date
+  dataFinalCessao   DateTime? @db.Date
+  cargoPublico      String
+  funcaoEntidade    String
+  onusPagamento     Int
+  periodos          Json // [{ mes, carga_horaria, remuneracao_bruta }]
+
+  criadoPor String?         @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  prestacao PrestacaoContas @relation(fields: [prestacaoId], references: [id])
+
+  @@unique([prestacaoId, cpf, dataInicialCessao])
+}
+
+model Desconto {
+  id          String   @id @default(uuid()) @db.Uuid
+  prestacaoId String   @db.Uuid
+  data        DateTime @db.Date
+  descricao   String
+  valor       Decimal  @db.Decimal(15, 2)
+
+  criadoPor String?         @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  prestacao PrestacaoContas @relation(fields: [prestacaoId], references: [id])
+
+  @@index([prestacaoId])
+}
+
+model Devolucao {
+  id                    String   @id @default(uuid()) @db.Uuid
+  prestacaoId           String   @db.Uuid
+  data                  DateTime @db.Date
+  naturezaDevolucaoTipo Int
+  valor                 Decimal  @db.Decimal(15, 2)
+
+  criadoPor String?         @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  prestacao PrestacaoContas @relation(fields: [prestacaoId], references: [id])
+
+  @@index([prestacaoId])
+}
+
+model Glosa {
+  id                String                @id @default(uuid()) @db.Uuid
+  prestacaoId       String                @db.Uuid
+  documentoFiscalId String?               @db.Uuid
+  pagamentoData     DateTime?             @db.Date // exclusivo p/ Folha Ordinária
+  resultadoAnalise  ResultadoAnaliseGlosa
+  valorGlosa        Decimal?              @db.Decimal(15, 2) // obrigatório se APROVADO_PARCIALMENTE
+
+  criadoPor       String?          @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  prestacao       PrestacaoContas  @relation(fields: [prestacaoId], references: [id])
+  documentoFiscal DocumentoFiscal? @relation(fields: [documentoFiscalId], references: [id])
+
+  @@index([documentoFiscalId])
+  @@index([prestacaoId])
+}
+
+model EmpenhoPrestacao {
+  id                     String   @id @default(uuid()) @db.Uuid
+  prestacaoId            String   @db.Uuid
+  numero                 String
+  dataEmissao            DateTime @db.Date
+  classificacaoEconomica String
+  fonteRecursoTipo       Int
+  valor                  Decimal  @db.Decimal(15, 2)
+  historico              String?
+  cpfOrdenadorDespesa    String   @db.VarChar(11)
+
+  criadoPor String?            @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  prestacao PrestacaoContas    @relation(fields: [prestacaoId], references: [id])
+  repasses  RepassePrestacao[]
+
+  @@unique([prestacaoId, numero, dataEmissao])
+}
+
+model RepassePrestacao {
+  id                     String   @id @default(uuid()) @db.Uuid
+  prestacaoId            String   @db.Uuid
+  empenhoId              String?  @db.Uuid
+  dataPrevista           DateTime @db.Date
+  dataRepasse            DateTime @db.Date
+  valorPrevisto          Decimal  @db.Decimal(15, 2)
+  valorRepasse           Decimal  @db.Decimal(15, 2)
+  justificativaDiferenca String?
+  tipoDocumentoBancario  Int?
+  descricaoOutros        String?
+  numeroDocumento        String?
+  banco                  Int?
+  agencia                Int?
+  conta                  String?
+
+  criadoPor String?           @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  prestacao PrestacaoContas   @relation(fields: [prestacaoId], references: [id])
+  empenho   EmpenhoPrestacao? @relation(fields: [empenhoId], references: [id])
+
+  @@index([empenhoId])
+  @@index([prestacaoId])
+}
+
+// Metas reportadas no Relatório de Atividades (achatado por período)
+model RelatorioAtividadeMeta {
+  id                   String         @id @default(uuid()) @db.Uuid
+  prestacaoId          String         @db.Uuid
+  nomePrograma         String
+  codigoMeta           String
+  periodo              Int // 1..15 conforme periodicidade
+  quantidadeRealizada  Decimal?       @db.Decimal(15, 2)
+  resultadoMeta        ResultadoMeta?
+  justificativaPeriodo String?
+  metaAtendida         Boolean?
+  justificativaMeta    String?
+
+  criadoPor String?         @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  prestacao PrestacaoContas @relation(fields: [prestacaoId], references: [id])
+
+  @@index([prestacaoId])
+}
+
+// ============================================================================
+// DOMÍNIO: WORKFLOW (Gestão de Projetos e Tarefas / prazos legais)
+// ============================================================================
+
+// Agrupamento de tarefas. **Ainda sem uso na aplicação**: a tarefa se liga
+// direto ao Ajuste, que é o recorte que o acompanhamento usa no dia a dia.
+// Fica aqui para quando um agrupamento próprio fizer falta (uma "força-tarefa"
+// que atravessa vários ajustes, por exemplo) — inventar projeto invisível só
+// para satisfazer uma FK criaria linha que ninguém administra.
+model Projeto {
+  id        String  @id @default(uuid()) @db.Uuid
+  clienteId String  @db.Uuid
+  ajusteId  String? @db.Uuid
+  nome      String
+
+  criadoPor String?  @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  cliente   Cliente  @relation(fields: [clienteId], references: [id])
+  ajuste    Ajuste?  @relation(fields: [ajusteId], references: [id])
+  tarefas   Tarefa[]
+
+  @@index([clienteId])
+}
+
+model Tarefa {
+  id            String           @id @default(uuid()) @db.Uuid
+  // Órgão dono da tarefa. Não dá para herdar do ajuste: tarefa avulsa não tem
+  // ajuste, e é justamente ela que ficaria sem dono.
+  clienteId     String           @db.Uuid
+  projetoId     String?          @db.Uuid // agrupamento opcional (ver Projeto)
+  ajusteId      String?          @db.Uuid // ajuste acompanhado; nulo em tarefa avulsa
+  // Compromisso que originou a providência: da visita in loco saem as
+  // pendências, e é este campo que liga a ata ao que foi feito depois.
+  compromissoId String?          @db.Uuid
+  responsavelId String?          @db.Uuid
+  titulo        String
+  descricao     String?
+  prioridade    PrioridadeTarefa @default(MEDIA)
+  prazoLegal    DateTime         @db.Date
+  status        StatusTarefa     @default(PENDENTE)
+
+  // Alerta do sino que originou a tarefa (`cadastro-ajuste:<id>`, `certidao:<id>`…).
+  // É a chave estável do alerta, não um id de tabela: alerta não é gravado.
+  // Guardá-la é o que permite ao sino saber que a providência já foi tomada.
+  origemAlerta String?
+  concluidaEm  DateTime? // quando saiu para CONCLUIDA — a prova de que foi feito
+
+  criadoPor    String?  @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  cliente     Cliente      @relation(fields: [clienteId], references: [id])
+  projeto     Projeto?     @relation(fields: [projetoId], references: [id])
+  ajuste      Ajuste?      @relation(fields: [ajusteId], references: [id])
+  compromisso Compromisso? @relation(fields: [compromissoId], references: [id])
+  responsavel Usuario?     @relation(fields: [responsavelId], references: [id])
+
+  @@index([responsavelId])
+  @@index([clienteId])
+  @@index([projetoId])
+  @@index([ajusteId])
+  @@index([compromissoId])
+  @@index([prazoLegal])
+  @@index([status])
+  @@index([origemAlerta])
+}
+
+/// Compromisso da agenda.
+///
+/// Um **evento** (acontece), não uma providência (vence) — a distinção com
+/// `Tarefa` é o que justifica a tabela separada. O que sobra de uma reunião é
+/// o registro do que foi tratado; o que sobra de uma tarefa é a conclusão.
+///
+/// **Visibilidade é regra de segurança, não de interface.** Quem enxerga o quê
+/// sai de `visibilidade` + as duas tabelas de vínculo, e é aplicada na consulta
+/// (ver `PrismaCompromissoRepository.filtroDeVisibilidade`) — nunca na tela.
+model Compromisso {
+  id        String  @id @default(uuid()) @db.Uuid
+  clienteId String  @db.Uuid // raiz de tenant
+  ajusteId  String? @db.Uuid // parceria tratada; nulo em compromisso avulso
+
+  tipo   TipoCompromisso @default(OUTRO)
+  titulo String
+  pauta  String?
+
+  /// Início e fim. `diaInteiro` ignora a hora na exibição, mas as colunas
+  /// continuam sendo instantes: consulta por janela de datas é uma comparação
+  /// só, sem caso especial para o dia inteiro.
+  inicioEm   DateTime
+  fimEm      DateTime
+  diaInteiro Boolean  @default(false)
+
+  local String?
+  /// Cor escolhida pelo usuário (token da paleta, não hex): a tela decide como
+  /// pintar, e o tema escuro continua legível.
+  cor   String?
+
+  /// Quem enxerga. PARTICULAR vence tudo — nem administrador vê, porque perfil
+  /// administrativo não é autorização para ler a agenda pessoal de ninguém.
+  visibilidade VisibilidadeCompromisso @default(ORGAO)
+
+  /// Recorrência guardada como **regra**, não como instâncias materializadas.
+  /// Expandir na leitura mantém a tabela pequena e faz "editar a série"
+  /// significar editar uma linha — em vez de varrer centenas de cópias.
+  recorrencia          Recorrencia @default(NAO_REPETE)
+  /// A cada quantos períodos (2 = a cada duas semanas). Nulo = 1.
+  recorrenciaIntervalo Int?
+  recorrenciaAte       DateTime?
+
+  status        StatusCompromisso @default(AGENDADO)
+  /// O que foi tratado. Só faz sentido depois de REALIZADO — é a ata.
+  registro      String?
+  responsavelId String?           @db.Uuid
+
+  criadoPor    String?  @db.Uuid
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  cliente       Cliente                   @relation(fields: [clienteId], references: [id])
+  ajuste        Ajuste?                   @relation(fields: [ajusteId], references: [id])
+  responsavel   Usuario?                  @relation(fields: [responsavelId], references: [id])
+  participantes CompromissoParticipante[]
+  grupos        CompromissoGrupo[]
+  alertas       CompromissoAlerta[]
+  tarefas       Tarefa[]
+
+  // A consulta da agenda é sempre "deste órgão, nesta janela" — daí o composto.
+  @@index([clienteId, inicioEm])
+  @@index([inicioEm, fimEm])
+  @@index([ajusteId])
+  @@index([responsavelId])
+  @@index([status])
+  @@index([criadoPor])
+}
+
+/// Usuário convidado para um compromisso.
+///
+/// Tabela própria, e não um campo dentro do compromisso, porque é **por aqui
+/// que a consulta filtra**: "os compromissos que eu enxergo" é um join, não uma
+/// varredura de texto.
+model CompromissoParticipante {
+  compromissoId String @db.Uuid
+  usuarioId     String @db.Uuid
+
+  compromisso Compromisso @relation(fields: [compromissoId], references: [id], onDelete: Cascade)
+  usuario     Usuario     @relation(fields: [usuarioId], references: [id])
+
+  @@id([compromissoId, usuarioId])
+  // O índice do usuário é o que serve à pergunta "o que é meu?".
+  @@index([usuarioId])
+}
+
+/// Grupo convidado para um compromisso.
+///
+/// O vínculo é com o **grupo**, não com a lista de membros do momento: quem
+/// entrar no grupo depois passa a enxergar os compromissos dele sem que nada
+/// precise ser reprocessado, que é o comportamento esperado de uma agenda de
+/// equipe.
+model CompromissoGrupo {
+  compromissoId String @db.Uuid
+  grupoId       String @db.Uuid
+
+  compromisso Compromisso  @relation(fields: [compromissoId], references: [id], onDelete: Cascade)
+  grupo       GrupoUsuario @relation(fields: [grupoId], references: [id])
+
+  @@id([compromissoId, grupoId])
+  @@index([grupoId])
+}
+
+/// Lembrete de um compromisso — **dentro do sistema**, no sino.
+///
+/// Guarda a **antecedência**, não o instante de disparo: se a reunião mudar de
+/// hora, o lembrete acompanha sozinho. Instante gravado viraria alerta de um
+/// horário que já não existe.
+///
+/// Não há canal de e-mail. Modelar um que nada dispara seria pior que não ter:
+/// a estrutura sugere que funciona, e o usuário confia num aviso que nunca vem.
+/// Se o e-mail entrar depois, a coluna volta — junto com o processo que a usa.
+model CompromissoAlerta {
+  id            String @id @default(uuid()) @db.Uuid
+  compromissoId String @db.Uuid
+  minutosAntes  Int
+
+  compromisso Compromisso @relation(fields: [compromissoId], references: [id], onDelete: Cascade)
+
+  @@unique([compromissoId, minutosAntes])
+}
+
+// ============================================================================
+// TABELAS DE DOMÍNIO OFICIAIS (somente leitura — carregadas por seed)
+// ============================================================================
+// Códigos publicados pelo TCESP/MTE. NÃO são editáveis pela aplicação: são
+// recarregados pelo seed (`npm run seed:dominios`) a partir dos arquivos em
+// `Documentação/`. Informar código inexistente causa rejeição no envio, por
+// isso os formulários consultam estas tabelas em vez de aceitar texto livre.
+
+// Código Brasileiro de Ocupações (CBO 2002) — campo `cbo` da Relação de
+// Empregados. O subgrupo 225 identifica médicos, para quem o CNS é exigido.
+model Cbo {
+  codigo     String @id @db.VarChar(6)
+  titulo     String
+  buscaTexto String // título normalizado (sem acento/caixa) para busca
+
+  @@index([buscaTexto])
+}
+
+// Tabela Auxiliar "Classificação Econômica da Despesa" do TCESP — campo
+// `classificacao_economica_tipo` dos Empenhos. A validade é por exercício e
+// por esfera do ente (E=Estado, M=Municípios, C=Consórcios).
+model ClassificacaoEconomica {
+  codigo       String  @db.VarChar(8) // categoria+grupo+modalidade+elemento+subelemento
+  exercicio    Int
+  categoria    String  @db.VarChar(1)
+  grupo        String  @db.VarChar(1)
+  modalidade   String  @db.VarChar(2)
+  elemento     String  @db.VarChar(2)
+  subelemento  String  @db.VarChar(2)
+  nome         String
+  escrituracao String? // 'E' = obrigatório na execução · 'O' = só orçamento
+  entes        String // combinação de E/M/C conforme a planilha
+  situacao     String? // INCLUSAO/ALTERACAO nesta edição (excluídos não são carregados)
+  buscaTexto   String
+
+  @@id([exercicio, codigo])
+  @@index([buscaTexto])
+}
+
+// Entidades cadastradas no Sistema Audesp — o par (município, entidade) que
+// identifica o órgão em **todo** documento transmitido, inclusive no descritor
+// da prestação. Fonte: planilha "Códigos de Municípios e Entidades no Audesp"
+// (página do Coletor), cruzada com a lista da Fase V, de onde vêm o tipo de
+// órgão e a periodicidade da Declaração Negativa.
+//
+// Errar o par derruba o envio inteiro ("ajuste não encontrado"), e os dois
+// números não são dedutíveis — não são o código IBGE nem saem do CNPJ. Por
+// isso o cadastro do Órgão Concessor escolhe daqui.
+//
+// `tipoOrgao` e `periodicidade` são nulos onde a lista da Fase V não alcança
+// (sobretudo unidades estaduais): em branco é melhor do que adivinhado, porque
+// periodicidade errada é prazo de entrega errado.
+model EntidadeAudesp {
+  codigoMunicipio Int
+  codigoEntidade  Int
+  nomeMunicipio   String
+  nomeEntidade    String
+  tipoOrgao       TipoOrgao?
+  periodicidade   Periodicidade?
+  buscaTexto      String // município + entidade normalizados, para o autocomplete
+
+  @@id([codigoMunicipio, codigoEntidade])
+  @@index([buscaTexto])
+}
+
+// Tabelas auxiliares que compõem a classificação econômica (mesmas planilhas).
+// `tipo` distingue: CATEGORIA_ECONOMICA, GRUPO_NATUREZA, MODALIDADE_APLICACAO,
+// ELEMENTO_DESPESA.
+model ComponenteDespesa {
+  tipo       String
+  codigo     String @db.VarChar(2)
+  nome       String
+  buscaTexto String
+
+  @@id([tipo, codigo])
+}
+
+// ============================================================================
+// AUDITORIA
+// ============================================================================
+// Trilha de alterações e exclusões, gravada pela extension do Prisma Client
+// (`extensaoAuditoria`). A tabela é **append-only**: a aplicação nunca atualiza
+// nem exclui um registro daqui, e ela fica fora da própria auditoria.
+//
+// Criação de cadastro NÃO gera registro: a autoria da inclusão fica no campo
+// `criadoPor` do próprio cadastro.
+
+enum AcaoAuditoria {
+  ALTERACAO
+  EXCLUSAO
+  INATIVACAO // soft delete: `ativo` passou a false
+  REATIVACAO // `ativo` voltou a true
+  CRIACAO // só para blocos da prestação, que não têm `criadoPor`
+  /// Alguém revelou dados pessoais que a tela mostra mascarados (LGPD art. 37:
+  /// registro das operações de tratamento). Não altera nada — só registra.
+  VISUALIZACAO
+}
+
+model RegistroAuditoria {
+  id                String        @id @default(uuid()) @db.Uuid
+  // Órgão dono do evento — sem isto a trilha era a única listagem do sistema
+  // que atravessava o recorte por tenant: um Administrador da Prefeitura A
+  // enxergava quem alterou o quê na Prefeitura B, com `registroDescricao`
+  // (razão social, nome) e o diff inteiro junto.
+  //
+  // Sem FK, como o resto desta tabela: ela é append-only e precisa continuar
+  // legível mesmo que o órgão seja removido.
+  //
+  // **É a única raiz que continua opcional depois do aperto do multi-tenant**,
+  // e de propósito. `registrar()` grava fora do contexto de requisição — e um
+  // script ou seed, que roda sem usuário, não tem órgão a carimbar. Exigir a
+  // coluna transformaria "linha da trilha que ninguém enxerga" (que é o que um
+  // nulo já é: o filtro do tenant compara `clienteId = X` e nulo não casa) em
+  // "linha da trilha perdida", já que falha ao auditar não derruba a operação
+  // de negócio. Dos dois modos de errar, o silencioso é o pior.
+  clienteId         String?       @db.Uuid
+  ocorridoEm        DateTime      @default(now())
+  // Autor desnormalizado: o log precisa continuar legível se o usuário for
+  // excluído depois. Sem FK, pelo mesmo motivo.
+  usuarioId         String?       @db.Uuid
+  usuarioNome       String        @default("(sistema)")
+  entidade          String // nome do model, ex.: "Fornecedor"
+  registroId        String // id do registro afetado
+  // Descrição legível do registro no momento do evento (razão social, nome,
+  // número). Capturada aqui porque, após a exclusão, não há mais onde lê-la.
+  registroDescricao String?
+  acao              AcaoAuditoria
+  // ALTERACAO: só os campos que mudaram, como { campo: { de, para } }.
+  // EXCLUSAO: o registro completo, é a última chance de saber o que havia.
+  alteracoes        Json?
+  rota              String? // ex.: "PUT /api/fornecedores/:id"
+
+  // A listagem da tela é sempre "deste órgão, mais recente primeiro" — o
+  // recorte por tenant entrou em toda consulta e o índice acompanha. Fica na
+  // frente do `[ocorridoEm]` puro, que ainda serve aos scripts sem órgão.
+  @@index([clienteId, ocorridoEm])
+  @@index([entidade, registroId])
+  @@index([ocorridoEm])
+  @@index([usuarioId])
+}
+
+/// Rateio — método de distribuição de despesa entre ajustes, com vigência.
+///
+/// Um órgão pode ter vários ao mesmo tempo (um pela receita para despesa
+/// administrativa, outro por colaboradores para folha): o método se escolhe
+/// pela natureza da despesa. Rateio antigo não é substituído nem apagado quando
+/// um novo entra — o histórico é o que permite reproduzir uma prestação passada.
+model Rateio {
+  id             String       @id @default(uuid()) @db.Uuid
+  clienteId      String       @db.Uuid // órgão dono do registro
+  titulo         String
+  vigenciaInicio DateTime     @db.Date
+  vigenciaFim    DateTime     @db.Date
+  metodo         MetodoRateio
+
+  // Só para o método "Outros", cujo critério ainda não foi definido.
+  descricaoMetodo String?
+  observacoes     String?
+
+  buscaTexto   String   @default("") // texto normalizado para busca global
+  ativo        Boolean  @default(true) // soft delete
+  criadoPor    String?  @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  cliente           Cliente              @relation(fields: [clienteId], references: [id])
+  participantes     RateioParticipante[]
+  documentosFiscais DocumentoFiscal[]
+
+  @@index([clienteId])
+  @@index([clienteId, vigenciaInicio, vigenciaFim])
+  @@index([ativo])
+}
+
+/// Ajuste participante de um rateio, com a base que define sua fatia.
+///
+/// `base` é uma coluna só de propósito: no método pela receita são reais, no
+/// método por colaboradores é quantidade, e num método futuro pode ser área ou
+/// horas. Duas colunas específicas obrigariam a uma migração por método novo.
+///
+/// O percentual NÃO é gravado — é recalculado das bases a cada leitura, e por
+/// isso a soma fecha 100% por construção, sem depender de arredondamento gravado.
+model RateioParticipante {
+  id       String  @id @default(uuid()) @db.Uuid
+  rateioId String  @db.Uuid
+  /// Ajuste participante. **Nulo quando a linha é recurso próprio da
+  /// entidade** — ver `origem`.
+  ajusteId String? @db.Uuid
+  /// Nome da origem que **não é um ajuste**: o atendimento particular, o plano
+  /// de saúde, o SUS — a receita própria da entidade.
+  ///
+  /// Sem esta linha o rateio estava **errado, e para o lado caro**: o
+  /// denominador só tinha os ajustes, então os convênios absorviam a fatia da
+  /// atividade própria da entidade. Um hospital com 1,5 mi e 500 mil em
+  /// convênios e 500 mil de particular era rateado 75/25 em vez de 60/20/20, e
+  /// a diferença entrava na prestação de contas como despesa da parceria —
+  /// achado clássico do Tribunal.
+  ///
+  /// É texto livre e aceita **várias** linhas por rateio, porque a entidade
+  /// costuma ter mais de uma origem própria e somá-las numa só esconderia de
+  /// onde veio a base.
+  origem   String?
+  base     Decimal @default(0) @db.Decimal(15, 2)
+
+  rateio Rateio  @relation(fields: [rateioId], references: [id], onDelete: Cascade)
+  ajuste Ajuste? @relation(fields: [ajusteId], references: [id])
+
+  // O mesmo ajuste não entra duas vezes no mesmo rateio. No Postgres, NULL
+  // nunca conflita com NULL — que é justamente o que se quer aqui: a trava
+  // continua valendo para os ajustes e não limita as origens próprias, cuja
+  // duplicidade é conferida pelo nome, no caso de uso.
+  @@unique([rateioId, ajusteId])
+  @@index([ajusteId])
+}
+
+/// Fontes de recurso previstas no ajuste — a lista que o pagamento pode usar.
+///
+/// Restringe a escolha no lançamento: das 16 fontes da tabela do TCESP, só
+/// aparecem as que o ajuste realmente prevê. Fonte errada num pagamento não é
+/// recusada pelo schema (o código existe na tabela), então o erro só apareceria
+/// na análise do Tribunal — depois de transmitido.
+model AjusteFonteRecurso {
+  id               String @id @default(uuid()) @db.Uuid
+  ajusteId         String @db.Uuid
+  fonteRecursoTipo Int
+
+  ajuste Ajuste @relation(fields: [ajusteId], references: [id], onDelete: Cascade)
+
+  @@unique([ajusteId, fonteRecursoTipo])
+  @@index([ajusteId])
+}
+
+/// Contas bancárias do ajuste — as que o pagamento pode usar.
+///
+/// Mesma ideia das fontes: em vez de digitar banco, agência e conta a cada
+/// pagamento (e errar um dígito), escolhe-se entre as contas do ajuste.
+model AjusteContaBancaria {
+  id               String  @id @default(uuid()) @db.Uuid
+  ajusteId         String  @db.Uuid
+  /// Conta do cadastro central de onde esta linha veio.
+  ///
+  /// Opcional, e assim fica: as contas declaradas antes do cadastro existir não
+  /// têm origem, e exigi-la agora trancaria a edição de todo ajuste antigo.
+  ///
+  /// Os campos abaixo continuam gravados mesmo com a ligação — são a fotografia
+  /// do que o ajuste declarou. Derivá-los do cadastro faria uma correção de
+  /// apelido ou de tipo reescrever ajustes já enviados ao Tribunal.
+  contaBancariaId  String? @db.Uuid
+  banco            Int
+  agencia          Int
+  conta            String
+  contaTipo        Int?
+  // Fonte de recurso que entra nesta conta. **Obrigatória pela regra de
+  // negócio, opcional na coluna**: as contas cadastradas antes desta ligação
+  // não têm valor, e um NOT NULL sem default recusaria a alteração da tabela.
+  // Quem cobra é `validarAjuste` — e por isso o ajuste antigo pede a fonte na
+  // primeira edição, em vez de ficar meio preenchido para sempre.
+  fonteRecursoTipo Int?
+  apelido          String? // como a tela mostra, quando o órgão nomeia a conta
+
+  ajuste        Ajuste         @relation(fields: [ajusteId], references: [id], onDelete: Cascade)
+  contaBancaria ContaBancaria? @relation(fields: [contaBancariaId], references: [id])
+
+  // O tipo entra na chave: corrente e aplicação da mesma conta compartilham
+  // banco, agência e número, e o ajuste precisa poder declarar as duas — como
+  // já acontece em `Disponibilidade`, que segue o schema oficial.
+  @@unique([ajusteId, banco, agencia, conta, contaTipo])
+  @@index([ajusteId])
+  // `emUso` pergunta por aqui antes de deixar excluir uma conta do cadastro.
+  // É a única consulta que parte do lado do cadastro, e sem índice ela varria
+  // todas as contas de todos os ajustes para responder "alguém usa esta?".
+  @@index([contaBancariaId])
+}
+
+/// Sessão de acesso — o histórico de logons do órgão.
+///
+/// Responde "quem entrou no sistema, quando, e até quando ficou". É irmã da
+/// `RegistroAuditoria` no espírito: **append-only**, sem tela de edição nem de
+/// exclusão, e desnormalizada de propósito.
+///
+/// ## O que NÃO é gravado aqui, e por quê
+///
+/// Não há coluna `status` nem `tempoPermanencia`. Os dois são **derivados** de
+/// `logonEm`, `logoutEm`, `ultimaAtividadeEm` e `expiraEm`, e quem os calcula é
+/// `core/sessao/Sessao.ts`, na leitura. Gravá-los repetiria um erro que este
+/// sistema já corrigiu três vezes: o sino calcula prazos a cada consulta em vez
+/// de gravar notificações, o rateio recalcula o percentual das bases, e a meta
+/// passou a derivar `quantificavel` do tipo depois que as duas colunas
+/// divergiram. Um `status = 'ABERTA'` gravado fica errado no instante em que a
+/// pessoa fecha o navegador — e exigiria uma varredura noturna para consertar,
+/// que gravaria uma hora de logout que ninguém viveu.
+model SessaoAcesso {
+  id String @id @default(uuid()) @db.Uuid
+
+  // Órgão do usuário no momento do logon. Escrito **explicitamente** pelo
+  // `LoginUseCase`: o login acontece antes de existir contexto de requisição,
+  // então o carimbo automático da extension não roda aqui — exatamente como em
+  // `registrar()`, na trilha de auditoria.
+  //
+  // Diferente da trilha, esta coluna é **obrigatória**: toda sessão nasce de um
+  // login, e todo usuário tem órgão desde o aperto do multi-tenant. Não há o
+  // caminho "script grava sem órgão" que obrigou a trilha a aceitar nulo.
+  clienteId String @db.Uuid
+
+  // Autor desnormalizado, como na trilha: o histórico precisa continuar legível
+  // se o usuário for renomeado ou removido depois. Sem FK, pelo mesmo motivo.
+  usuarioId    String @db.Uuid
+  usuarioNome  String
+  usuarioEmail String
+
+  logonEm DateTime @default(now())
+
+  /// Só quando houve logout **explícito** (o botão Sair, ou o `sendBeacon` do
+  /// fechamento da aba). Nulo é a regra, não a exceção: fechar o navegador,
+  /// perder a conexão ou desligar a máquina não produzem evento nenhum no
+  /// servidor.
+  logoutEm DateTime?
+
+  /// A última requisição autenticada desta sessão.
+  ///
+  /// É o terceiro sinal, e o que faz esta tabela dizer a verdade. Sem ele, a
+  /// sessão de quem fechou a aba às 12h01 com token de 30 dias apareceria com
+  /// "permanência: 29 dias". Atualizado no `autenticar`, no máximo uma vez por
+  /// minuto por sessão.
+  ultimaAtividadeEm DateTime @default(now())
+
+  /// Quando o token emitido naquele login expira — o teto da sessão. Guardado
+  /// porque "lembrar de mim" muda a duração, e sem ele a leitura de "ainda
+  /// pode estar aberta" precisaria adivinhar qual regra valia no dia.
+  expiraEm DateTime
+
+  /// "Lembrar de mim": 30 dias em vez de 8 horas. Fica visível na tela porque
+  /// muda o que "sessão ainda aberta" significa.
+  lembrar Boolean @default(false)
+
+  /// Endereço de origem e navegador. São **dado pessoal**, e entram por uma
+  /// razão concreta: sem eles, "entraram na minha conta" não tem resposta.
+  /// Nulos em sessão gravada por caminho que não os informe.
+  ip        String? @db.VarChar(45) // 45 = IPv6 por extenso
+  navegador String? @db.VarChar(300) // User-Agent, recortado
+
+  // A consulta padrão da tela é "deste órgão, logon mais recente primeiro".
+  @@index([clienteId, logonEm])
+  // O filtro por usuário, e o histórico de uma pessoa no relatório da LGPD.
+  @@index([usuarioId, logonEm])
+}
+
+// ============================================================================
+// NOTAS RÁPIDAS — o bloquinho de anotações de cada usuário
+// ============================================================================
+
+/// Uma anotação do bloco de notas da barra superior.
+///
+/// **Da pessoa, não do órgão** — e é a única tabela do sistema assim. Não tem
+/// `clienteId` de propósito: quem atende várias prefeituras encontra as mesmas
+/// anotações em qualquer uma, e nenhuma delas passa a "ver" o que ele anotou.
+///
+/// Por não ser raiz de tenant, a extension não a filtra. O isolamento é do
+/// repositório: toda consulta leva `usuarioId` tirado do **token**, nunca da
+/// requisição. Fica fora da trilha de auditoria pelo mesmo motivo — é rascunho
+/// pessoal, e nem o administrador lê.
+model NotaRapida {
+  id           String   @id @default(uuid()) @db.Uuid
+  usuarioId    String   @db.Uuid
+  texto        String   @default("")
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  @@index([usuarioId, atualizadoEm])
+}
+
+// Declaração Negativa do módulo Ajustes: o órgão diz ao TCESP que não assinou
+// nenhum ajuste de um tipo num período (quadrimestre ou exercício, conforme a
+// periodicidade do órgão). Feita na tela do Audesp, sem API — a linha aqui é o
+// registro de que foi feita, e é o que faz o sino parar de cobrar.
+// Ver core/declaracaoNegativa/negativaAjustes.ts.
+model NegativaAjuste {
+  id           String     @id @default(uuid()) @db.Uuid
+  clienteId    String     @db.Uuid
+  ano          Int
+  // 1, 2 ou 3 no quadrimestral; 0 no anual.
+  periodo      Int
+  tipoAjuste   TipoAjuste
+  // Data em que foi enviada no Audesp, informada por quem marcou.
+  declaradaEm  DateTime   @db.Date
+  criadoPor    String?    @db.Uuid
+  criadoEm     DateTime   @default(now())
+  atualizadoEm DateTime   @updatedAt
+
+  cliente Cliente @relation(fields: [clienteId], references: [id])
+
+  @@unique([clienteId, ano, periodo, tipoAjuste])
+}
+
+// Cada transmissão aceita pelo Audesp (com protocolo): o JSON exato que foi,
+// a impressão digital dele e o ambiente. É a prova do que o TCESP recebeu —
+// a prestação continua viva na tela, e sem isto não haveria como saber qual
+// versão foi enviada. O envio à PRODUCAO trava a edição (core/prestacao/trava.ts).
+model PrestacaoEnvio {
+  id          String   @id @default(uuid()) @db.Uuid
+  prestacaoId String   @db.Uuid
+  ambiente    String // PILOTO | PRODUCAO
+  protocolo   String
+  retificacao Boolean  @default(false)
+  // sha-256 do JSON enviado, em hexadecimal.
+  hash        String
+  documento   Json
+  criadoPor   String?  @db.Uuid
+  criadoEm    DateTime @default(now())
+
+  prestacao PrestacaoContas @relation(fields: [prestacaoId], references: [id], onDelete: Cascade)
+
+  @@index([prestacaoId, criadoEm])
+}

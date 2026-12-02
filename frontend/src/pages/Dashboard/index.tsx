@@ -191,7 +191,7 @@ export function Dashboard() {
             )}
             <p className="mt-3 flex items-center gap-1 text-xs text-ink-400">
               <ArrowRight className="h-3.5 w-3.5" />
-              Os prazos de cadastro (dias úteis) dependem do calendário oficial de feriados — não exibidos aqui.
+              Os prazos de cadastro (dias úteis) aparecem no sino, já descontando os feriados nacionais e estaduais.
             </p>
           </CardBody>
         </Card>

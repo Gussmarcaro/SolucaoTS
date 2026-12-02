@@ -98,6 +98,16 @@ jobs:
           npm run verificar:plano
           npm run verificar:sessoes
 
+      # O histórico de mudanças do banco (prisma/migrations) é o que vai para
+      # produção. Duas garantias: nenhuma mudança no schema.prisma ficou sem
+      # migração registrada, e o histórico inteiro aplica num banco vazio e
+      # chega exatamente ao schema atual.
+      - name: Histórico do banco
+        run: |
+          npm run db:conferir-migracoes
+          npx prisma migrate deploy
+          npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+
       # Aqui os 11 testes de isolamento deixam de ser pulados.
       - name: Testes de integração
         run: npm test
