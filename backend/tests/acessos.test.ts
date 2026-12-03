@@ -20,6 +20,9 @@ describe.skipIf(!TEM_BANCO)('histórico de acessos', () => {
   let app: Express;
   let tokenA: string;
   let tokenB: string;
+  /** O segundo login de A, depois do logout: o primeiro token já não vale. */
+  let tokenA2: string;
+  let entrar: (n: number) => Promise<string>;
 
   beforeAll(async () => {
     prepararAmbiente();
@@ -49,7 +52,7 @@ describe.skipIf(!TEM_BANCO)('histórico de acessos', () => {
 
     app = (await import('@/app')).app;
 
-    const entrar = async (n: number) => {
+    entrar = async (n: number) => {
       const f = orgaoFake(n);
       const r = await request(app)
         .post('/api/auth/login')
@@ -106,10 +109,17 @@ describe.skipIf(!TEM_BANCO)('histórico de acessos', () => {
       .set('Authorization', `Bearer ${tokenA}`);
     expect(saiu.status).toBe(204);
 
-    const rA = await request(app).get('/api/acessos').set('Authorization', `Bearer ${tokenA}`);
-    const s = rA.body.data[0];
+    // Desde a conferência da sessão a cada requisição, o logout derruba o
+    // token já emitido: quem saiu não continua lendo o sistema com ele.
+    const recusado = await request(app).get('/api/acessos').set('Authorization', `Bearer ${tokenA}`);
+    expect(recusado.status).toBe(401);
+
+    // Para ler o histórico, A entra de novo — e isso abre uma segunda sessão.
+    tokenA2 = await entrar(1);
+    const rA = await request(app).get('/api/acessos').set('Authorization', `Bearer ${tokenA2}`);
+    expect(rA.body.total).toBe(2);
+    const s = rA.body.data.find((x: { situacao: string }) => x.situacao === 'ENCERRADA');
     expect(s.logoutEm).toBeTruthy();
-    expect(s.situacao).toBe('ENCERRADA');
 
     // A do outro órgão continua intacta: o logout lê o id do próprio token, e
     // não aceita um id pelo corpo — justamente para não haver como encerrar a
@@ -119,15 +129,16 @@ describe.skipIf(!TEM_BANCO)('histórico de acessos', () => {
   });
 
   it('repetir o logout não reescreve a hora da saída', async () => {
-    const antes = (
-      await request(app).get('/api/acessos').set('Authorization', `Bearer ${tokenA}`)
-    ).body.data[0].logoutEm;
+    const encerrada = async () =>
+      (await request(app).get('/api/acessos?situacao=ENCERRADA').set('Authorization', `Bearer ${tokenA2}`)).body
+        .data[0].logoutEm;
+    const antes = await encerrada();
 
+    // O token encerrado já é recusado na porta; o `logoutEm: null` no filtro
+    // do `updateMany` continua sendo a segunda trava.
     await request(app).post('/api/auth/logout').set('Authorization', `Bearer ${tokenA}`);
 
-    const depois = (
-      await request(app).get('/api/acessos').set('Authorization', `Bearer ${tokenA}`)
-    ).body.data[0].logoutEm;
+    const depois = await encerrada();
 
     // O duplo clique em Sair é o caso comum. Sem o `logoutEm: null` no filtro
     // do `updateMany`, o segundo pedido moveria a hora para a frente.
@@ -137,12 +148,12 @@ describe.skipIf(!TEM_BANCO)('histórico de acessos', () => {
   it('o filtro por situação recorta no banco', async () => {
     const abertas = await request(app)
       .get('/api/acessos?situacao=ABERTA')
-      .set('Authorization', `Bearer ${tokenA}`);
-    expect(abertas.body.total).toBe(0);
+      .set('Authorization', `Bearer ${tokenA2}`);
+    expect(abertas.body.total).toBe(1);
 
     const encerradas = await request(app)
       .get('/api/acessos?situacao=ENCERRADA')
-      .set('Authorization', `Bearer ${tokenA}`);
+      .set('Authorization', `Bearer ${tokenA2}`);
     expect(encerradas.body.total).toBe(1);
   });
 
@@ -150,7 +161,7 @@ describe.skipIf(!TEM_BANCO)('histórico de acessos', () => {
     // Não é detalhe de implementação: o usuário pediu explicitamente que os
     // registros fossem só de consulta, e a ausência destas rotas é a única
     // garantia que não depende de ninguém lembrar da regra.
-    const id = (await request(app).get('/api/acessos').set('Authorization', `Bearer ${tokenA}`))
+    const id = (await request(app).get('/api/acessos').set('Authorization', `Bearer ${tokenA2}`))
       .body.data[0].id;
 
     for (const chamada of [
@@ -158,7 +169,7 @@ describe.skipIf(!TEM_BANCO)('histórico de acessos', () => {
       request(app).put(`/api/acessos/${id}`).send({ logoutEm: null }),
       request(app).post('/api/acessos').send({}),
     ]) {
-      const r = await chamada.set('Authorization', `Bearer ${tokenA}`);
+      const r = await chamada.set('Authorization', `Bearer ${tokenA2}`);
       expect(r.status).toBe(404);
     }
   });
