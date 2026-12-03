@@ -717,6 +717,8 @@ A correção tem duas metades, e as duas importam: a aba **só monta o formulár
 
 ## Conciliação — os dois lados
 
+**Desde 12/2026 o par é de muitos para muitos** (`ConciliacaoGrupo`, regra em `core/conciliacao/grupo.ts`). Um grupo junta uma ou mais linhas do extrato com um ou mais pagamentos/receitas — a TED que paga duas notas, a folha paga em vários PIX — e **só se grava com as somas iguais no centavo** (extrato com sinal = receitas − pagamentos). Não existe lançamento de "ajuste" para fechar diferença. A tela é de duas colunas (sistema × extrato) com painel de soma; a sugestão 1:1 continua, e "Conciliar todas as sugeridas" confirma as que estão na tela, com o servidor **recalculando** cada sugestão antes de gravar. `criarGrupo` reconfere tudo dentro da transação (`updateMany` só alcança o que ainda está livre) para o mesmo débito não cair em dois pares. Desfazer desfaz o par inteiro. A migração `20261203190000_conciliacao_grupos` copiou as conciliações 1:1 antigas para grupos antes de remover `pagamentoId`/`receitaId` do extrato. O texto abaixo descreve a tela anterior e vale para o raciocínio, não para os nomes.
+
 A tela nasceu olhando **do banco para dentro**: "esta linha do extrato tem par?". É a metade que a importação do OFX responde — e, antes dela, a aba "A conciliar" abria vazia dizendo *"nenhum extrato importado"*, como se não houvesse nada a conciliar quando havia dez pagamentos esperando.
 
 A outra metade é **"o que lancei e o banco ainda não confirmou?"**, e ela vale desde antes de existir extrato. Um pagamento que nunca aparece no extrato é ou lançamento que não aconteceu, ou débito que não saiu — as duas coisas que a conciliação existe para descobrir.

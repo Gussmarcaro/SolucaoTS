@@ -306,6 +306,7 @@ model Cliente {
   receitas              Receita[]
   GuiaRecolhimento      GuiaRecolhimento[]
   lancamentosExtrato    LancamentoExtrato[]
+  gruposConciliacao     ConciliacaoGrupo[]
   contasBancarias       ContaBancaria[]
   negativasAjuste       NegativaAjuste[]
 
@@ -1693,10 +1694,10 @@ model LancamentoExtrato {
   tipo      TipoLancamentoExtrato
   descricao String
 
-  /// O lançamento do sistema a que esta linha corresponde. Um dos dois, nunca
-  /// os dois: débito casa com pagamento, crédito com receita.
-  pagamentoId  String?   @db.Uuid
-  receitaId    String?   @db.Uuid
+  /// O grupo de conciliação a que a linha pertence. Um grupo junta uma ou mais
+  /// linhas do extrato com um ou mais lançamentos (pagamentos e receitas),
+  /// e só existe se as somas baterem no centavo (core/conciliacao/grupo.ts).
+  grupoId      String?   @db.Uuid
   conciliadoEm DateTime?
 
   /// Linha que não tem par no sistema e não deve ter: tarifa, rendimento,
@@ -1706,14 +1707,14 @@ model LancamentoExtrato {
   ignorado   Boolean @default(false)
   observacao String?
 
-  criadoPor String?    @db.Uuid
-  cliente   Cliente    @relation(fields: [clienteId], references: [id])
-  pagamento Pagamento? @relation(fields: [pagamentoId], references: [id])
-  receita   Receita?   @relation(fields: [receitaId], references: [id])
+  criadoPor String?           @db.Uuid
+  cliente   Cliente           @relation(fields: [clienteId], references: [id])
+  grupo     ConciliacaoGrupo? @relation(fields: [grupoId], references: [id], onDelete: SetNull)
 
   /// A chave da idempotência. Inclui a conta porque bancos diferentes podem
   /// repetir o FITID entre si.
   @@unique([clienteId, banco, agencia, conta, fitId])
+  @@index([grupoId])
   @@index([clienteId, data])
 }
 
@@ -1880,12 +1881,14 @@ model Pagamento {
   contaCorrente     String?
   numeroTransacao   String?       @db.VarChar(40)
 
-  criadoPor          String?             @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
-  cliente            Cliente             @relation(fields: [clienteId], references: [id])
-  ajuste             Ajuste?             @relation(fields: [ajusteId], references: [id])
-  prestacao          PrestacaoContas?    @relation(fields: [prestacaoId], references: [id])
-  documentoFiscal    DocumentoFiscal?    @relation(fields: [documentoFiscalId], references: [id])
-  lancamentosExtrato LancamentoExtrato[]
+  criadoPor          String?           @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  cliente            Cliente           @relation(fields: [clienteId], references: [id])
+  ajuste             Ajuste?           @relation(fields: [ajusteId], references: [id])
+  prestacao          PrestacaoContas?  @relation(fields: [prestacaoId], references: [id])
+  documentoFiscal    DocumentoFiscal?  @relation(fields: [documentoFiscalId], references: [id])
+  // Conciliação bancária: o grupo que confirmou este lançamento no extrato.
+  conciliacaoGrupoId String?           @db.Uuid
+  conciliacaoGrupo   ConciliacaoGrupo? @relation(fields: [conciliacaoGrupoId], references: [id], onDelete: SetNull)
   anexos             Anexo[]
 
   @@index([documentoFiscalId])
@@ -1967,12 +1970,14 @@ model Receita {
   contaCorrente   String?
   numeroTransacao String? @db.VarChar(40)
 
-  criadoPor          String?             @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
-  cliente            Cliente             @relation(fields: [clienteId], references: [id])
-  ajuste             Ajuste?             @relation(fields: [ajusteId], references: [id])
-  prestacao          PrestacaoContas?    @relation(fields: [prestacaoId], references: [id])
-  contaBancaria      ContaBancaria?      @relation(fields: [contaBancariaId], references: [id])
-  lancamentosExtrato LancamentoExtrato[]
+  criadoPor          String?           @db.Uuid // usuário que incluiu (null nos registros anteriores à auditoria)
+  cliente            Cliente           @relation(fields: [clienteId], references: [id])
+  ajuste             Ajuste?           @relation(fields: [ajusteId], references: [id])
+  prestacao          PrestacaoContas?  @relation(fields: [prestacaoId], references: [id])
+  contaBancaria      ContaBancaria?    @relation(fields: [contaBancariaId], references: [id])
+  // Conciliação bancária: o grupo que confirmou este lançamento no extrato.
+  conciliacaoGrupoId String?           @db.Uuid
+  conciliacaoGrupo   ConciliacaoGrupo? @relation(fields: [conciliacaoGrupoId], references: [id], onDelete: SetNull)
 
   @@index([prestacaoId])
   @@index([clienteId, dataRepasse])
@@ -2701,4 +2706,31 @@ model PrestacaoEnvio {
   prestacao PrestacaoContas @relation(fields: [prestacaoId], references: [id], onDelete: Cascade)
 
   @@index([prestacaoId, criadoEm])
+}
+
+/// Um par de conciliação bancária, que pode ser de muitos para muitos.
+///
+/// Junta **uma ou mais** linhas do extrato com **um ou mais** lançamentos do
+/// sistema: a TED que paga duas notas, a folha lançada como um pagamento e paga
+/// em vários PIX, a transferência que soma três receitas. O 1:1 de antes (o
+/// extrato apontando para um pagamento) não alcançava nenhum desses casos.
+///
+/// Só se grava com as somas batendo no centavo — extrato (crédito positivo,
+/// débito negativo) igual a receitas menos pagamentos. A regra é pura e fica em
+/// `core/conciliacao/grupo.ts`. `numero` é o "P7" que a tela mostra nos dois
+/// lados do par; é por órgão, e não se reaproveita depois de desfeito.
+model ConciliacaoGrupo {
+  id         String   @id @default(uuid()) @db.Uuid
+  clienteId  String   @db.Uuid
+  numero     Int
+  observacao String?
+  criadoPor  String?  @db.Uuid
+  criadoEm   DateTime @default(now())
+
+  cliente    Cliente             @relation(fields: [clienteId], references: [id])
+  extratos   LancamentoExtrato[]
+  pagamentos Pagamento[]
+  receitas   Receita[]
+
+  @@unique([clienteId, numero])
 }

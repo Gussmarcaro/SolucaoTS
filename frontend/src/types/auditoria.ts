@@ -129,6 +129,7 @@ export const ENTIDADE_LABEL: Record<string, string> = {
   Tarefa: 'Tarefa',
   NegativaAjuste: 'Declaração Negativa (ajustes)',
   PrestacaoEnvio: 'Envio da prestação ao TCESP',
+  ConciliacaoGrupo: 'Par de conciliação bancária',
   Compromisso: 'Compromisso da agenda',
   CompromissoParticipante: 'Participante de compromisso',
   CompromissoGrupo: 'Grupo em compromisso',

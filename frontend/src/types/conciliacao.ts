@@ -11,8 +11,8 @@ export interface LinhaExtrato {
   valor: number;
   tipo: TipoLancamentoExtrato;
   descricao: string;
-  pagamentoId: string | null;
-  receitaId: string | null;
+  /** O par de conciliação (N:N) a que a linha pertence, com o número "P7". */
+  grupo: { id: string; numero: number } | null;
   conciliadoEm: string | null;
   ignorado: boolean;
   observacao: string | null;
@@ -52,6 +52,17 @@ export interface ConciliarPayload {
  * que lancei e o banco ainda não confirmou?" — vale desde antes, e é a que
  * mostra pagamento que não saiu e repasse que não caiu.
  */
+/** Um lançamento do sistema na coluna da esquerda, conciliado ou não. */
+export interface LancamentoConciliacao {
+  id: string;
+  tipo: 'PAGAMENTO' | 'RECEITA';
+  descricao: string;
+  /** Sempre positivo; o tipo dá o sentido. */
+  valor: number;
+  data: string;
+  grupo: { id: string; numero: number } | null;
+}
+
 export interface LancamentoPendente {
   id: string;
   tipo: 'PAGAMENTO' | 'RECEITA';
@@ -72,3 +83,21 @@ export interface ContaDoExtrato {
   conta: string | null;
   linhas: number;
 }
+
+/*
+ * A conta do painel de soma — espelho de `core/conciliacao/grupo.ts`.
+ *
+ * Em centavos inteiros, como lá: a tela só libera "Conciliar" quando a
+ * diferença é zero, e o servidor recusa com qualquer centavo de diferença. Se
+ * as duas contas divergissem, o botão acenderia para um par que o servidor
+ * recusa. `conciliacao.test.ts` trava os mesmos casos dos dois lados.
+ */
+export const centavos = (v: number): number => Math.round(v * 100);
+
+/** Extrato com sinal (crédito +, débito −), em centavos. */
+export const somaExtrato = (linhas: Pick<LinhaExtrato, 'valor'>[]): number =>
+  linhas.reduce((s, l) => s + centavos(l.valor), 0);
+
+/** Sistema em centavos: receita soma, pagamento subtrai. */
+export const somaLancamentos = (itens: Pick<LancamentoConciliacao, 'tipo' | 'valor'>[]): number =>
+  itens.reduce((s, i) => s + (i.tipo === 'RECEITA' ? 1 : -1) * centavos(Math.abs(i.valor)), 0);

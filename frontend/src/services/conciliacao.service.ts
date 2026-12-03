@@ -2,6 +2,7 @@ import { http } from './http';
 import type {
   ConciliarPayload,
   ContaDoExtrato,
+  LancamentoConciliacao,
   LancamentoPendente,
   LinhaExtrato,
   ResultadoImportacaoOfx,
@@ -47,4 +48,30 @@ export const conciliacaoApi = {
     const { data } = await http.put<LinhaExtrato>(`/conciliacao/${id}`, payload);
     return data;
   },
+
+  /** A coluna do sistema: pagamentos e receitas do período, conciliados ou não. */
+  lancamentos: async (params: Filtros): Promise<LancamentoConciliacao[]> => {
+    const { data } = await http.get<LancamentoConciliacao[]>('/conciliacao/lancamentos', { params });
+    return data;
+  },
+
+  /** Par N:N: várias linhas do extrato contra vários lançamentos, somas iguais. */
+  criarGrupo: async (
+    payload: { extratoIds: string[]; pagamentoIds: string[]; receitaIds: string[]; observacao?: string },
+    params: Filtros,
+  ): Promise<{ id: string; numero: number }> => {
+    const { data } = await http.post<{ id: string; numero: number }>('/conciliacao/grupos', payload, { params });
+    return data;
+  },
+
+  desfazerGrupo: async (id: string): Promise<void> => {
+    await http.delete(`/conciliacao/grupos/${id}`);
+  },
+
+  conciliarSugeridas: async (extratoIds: string[], params: Filtros): Promise<{ conciliadas: number; recusadas: string[] }> => {
+    const { data } = await http.post<{ conciliadas: number; recusadas: string[] }>('/conciliacao/sugeridas', { extratoIds }, { params });
+    return data;
+  },
 };
+
+type Filtros = { de?: string; ate?: string; ajusteId?: string; contaBancariaId?: string };

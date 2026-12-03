@@ -76,9 +76,51 @@ export class ConciliacaoController {
 
   async conciliar(req: Request, res: Response, next: NextFunction) {
     try {
-      return res.json(await casos.conciliar(req.params.id, req.body));
+      return res.json(await casos.conciliar(req.params.id, req.body ?? {}, filtrosDe(req).ajusteId));
     } catch (e) {
       return next(e);
     }
   }
+
+  /** A coluna do sistema: lançamentos do período, conciliados ou não. */
+  async lancamentos(req: Request, res: Response, next: NextFunction) {
+    try {
+      return res.json(await casos.lancamentos(filtrosDe(req)));
+    } catch (e) {
+      return next(e);
+    }
+  }
+
+  /** Cria um par N:N. O ajuste vem da query, como nas outras rotas da tela. */
+  async criarGrupo(req: Request, res: Response, next: NextFunction) {
+    try {
+      return res.status(201).json(await casos.criarGrupo(req.body ?? {}, filtrosDe(req).ajusteId));
+    } catch (e) {
+      return next(e);
+    }
+  }
+
+  async desfazerGrupo(req: Request, res: Response, next: NextFunction) {
+    try {
+      await casos.desfazerGrupo(req.params.id);
+      return res.status(204).end();
+    } catch (e) {
+      return next(e);
+    }
+  }
+
+  async conciliarSugeridas(req: Request, res: Response, next: NextFunction) {
+    try {
+      const ids = Array.isArray(req.body?.extratoIds) ? (req.body.extratoIds as unknown[]).map(String) : [];
+      return res.json(await casos.conciliarSugeridas(ids, filtrosDe(req)));
+    } catch (e) {
+      return next(e);
+    }
+  }
+}
+
+/** Os filtros da tela, todos opcionais e todos da query string. */
+function filtrosDe(req: Request) {
+  const q = (k: string) => ((req.query[k] as string | undefined) || undefined);
+  return { de: q('de'), ate: q('ate'), ajusteId: q('ajusteId'), contaBancariaId: q('contaBancariaId') };
 }

@@ -357,7 +357,8 @@ export class PrismaRelatorioRepository implements IRelatorioRepository {
             // O identificador do banco vem da linha de extrato conciliada: é
             // o "código do pagamento do extrato" que o quadro de comprovantes
             // pede, e ele só existe porque a conciliação foi feita.
-            lancamentosExtrato: { select: { fitId: true }, take: 1 },
+            // Com o par N:N, é o primeiro extrato do grupo do pagamento.
+            conciliacaoGrupo: { select: { extratos: { select: { fitId: true }, orderBy: { data: 'asc' }, take: 1 } } },
           },
           orderBy: { dataPagamento: 'asc' },
         },
@@ -396,7 +397,7 @@ export class PrismaRelatorioRepository implements IRelatorioRepository {
         pagamentos: r.pagamentos.map((p) => ({
           data: paraDataISO(p.dataPagamento),
           valor: num(p.valor),
-          codigoExtrato: p.lancamentosExtrato[0]?.fitId ?? null,
+          codigoExtrato: p.conciliacaoGrupo?.extratos[0]?.fitId ?? null,
         })),
       };
     });

@@ -2,10 +2,13 @@ import type { IConciliacaoRepository } from './IConciliacaoRepository';
 import type {
   ConciliarDTO,
   ContaDoExtrato,
+  CriarGrupoDTO,
+  LancamentoConciliacao,
   LancamentoPendente,
   LinhaExtrato,
   ResultadoImportacaoOfx,
 } from './dtos';
+import { motivoRecusa } from '@/core/conciliacao/grupo';
 import { parseOfx } from '@/infrastructure/parsers/parseOfx';
 import { sugerirConciliacao, JANELA_DIAS } from '@/core/conciliacao/sugerir';
 import { ehDoAjuste } from '@/core/conciliacao/contas';
@@ -120,7 +123,7 @@ export class ConciliacaoUseCases {
 
     const linhas = conta ? doAjuste.filter((l) => ehDoAjuste(l, [conta])) : doAjuste;
 
-    const pendentes = linhas.filter((l) => !l.conciliadoEm && !l.ignorado);
+    const pendentes = linhas.filter((l) => !l.grupo && !l.ignorado);
     if (!pendentes.length) return linhas;
 
     // A janela de busca é a do extrato mais a folga da compensação bancária.
@@ -149,7 +152,7 @@ export class ConciliacaoUseCases {
     const usados = new Set<string>();
 
     return linhas.map((l) => {
-      if (l.conciliadoEm || l.ignorado) return l;
+      if (l.grupo || l.ignorado) return l;
 
       // Débito casa com pagamento; crédito, com receita. O dinheiro tem direção.
       const universo = (l.tipo === 'DEBITO' ? pagamentos : receitas).filter(
@@ -233,38 +236,156 @@ export class ConciliacaoUseCases {
   }
 
   /**
-   * Concilia, ignora, ou desfaz.
+   * A coluna do sistema: os pagamentos e receitas do período, conciliados ou
+   * não, cada um com o número do par a que pertence.
    *
-   * Desfazer é tão importante quanto conciliar: conciliação errada some de
-   * vista, e sem caminho de volta a correção passa a exigir banco de dados.
+   * Sem período escolhido, a janela é a do extrato do ajuste (com a folga da
+   * compensação bancária) e, sem extrato, o exercício corrente — a mesma
+   * unidade do resto do sistema.
    */
-  async conciliar(id: string, dados: ConciliarDTO): Promise<LinhaExtrato> {
+  async lancamentos(filtros: {
+    de?: string;
+    ate?: string;
+    ajusteId?: string;
+    contaBancariaId?: string;
+  }): Promise<LancamentoConciliacao[]> {
+    const conta = filtros.contaBancariaId
+      ? ((await this.repo.contaPorId(filtros.contaBancariaId)) ?? undefined)
+      : undefined;
+
+    let { de, ate } = filtros;
+    if (!de || !ate) {
+      const linhas = await this.listarSemSugestao(filtros);
+      const datas = linhas.map((l) => l.data).sort();
+      const exercicio = new Date().getUTCFullYear();
+      de ||= datas.length ? deslocar(datas[0], -JANELA_DIAS) : `${exercicio}-01-01`;
+      ate ||= datas.length ? deslocar(datas[datas.length - 1], JANELA_DIAS) : `${exercicio}-12-31`;
+    }
+    return this.repo.lancamentos(de, ate, filtros.ajusteId, conta);
+  }
+
+  /** As linhas do extrato no recorte da tela, sem calcular sugestão. */
+  private async listarSemSugestao(filtros: { de?: string; ate?: string; ajusteId?: string; contaBancariaId?: string }) {
+    const todas = await this.repo.listar(filtros);
+    const doAjuste = filtros.ajusteId ? await this.recortarPorContas(todas, filtros.ajusteId) : todas;
+    const conta = filtros.contaBancariaId
+      ? ((await this.repo.contaPorId(filtros.contaBancariaId)) ?? undefined)
+      : undefined;
+    return conta ? doAjuste.filter((l) => ehDoAjuste(l, [conta])) : doAjuste;
+  }
+
+  /**
+   * Cria um par de conciliação de muitos para muitos.
+   *
+   * Três conferências antes de gravar, e nesta ordem:
+   * 1. **tudo existe e é do órgão** (o recorte de tenant faz o id alheio sumir);
+   * 2. **tudo é deste ajuste** — as linhas, pelas contas declaradas; os
+   *    lançamentos, pelo `ajusteId`. Conciliar com o pagamento de outra
+   *    parceria fecharia a conta com dinheiro alheio;
+   * 3. **a regra do grupo** (`motivoRecusa`): nada reaproveitado, somas iguais
+   *    no centavo.
+   */
+  async criarGrupo(dados: CriarGrupoDTO, ajusteId?: string): Promise<{ id: string; numero: number }> {
+    const limpar = (v?: string[]) => [...new Set((v ?? []).map((s) => String(s).trim()).filter(Boolean))];
+    const extratoIds = limpar(dados.extratoIds);
+    const pagamentoIds = limpar(dados.pagamentoIds);
+    const receitaIds = limpar(dados.receitaIds);
+
+    const [linhas, lancs] = await Promise.all([
+      this.repo.buscarPorIds(extratoIds),
+      this.repo.lancamentosPorIds({ pagamentos: pagamentoIds, receitas: receitaIds }),
+    ]);
+    if (linhas.length !== extratoIds.length) throw new NotFoundError('Linha do extrato não encontrada.');
+    if (lancs.length !== pagamentoIds.length + receitaIds.length)
+      throw new NotFoundError('Lançamento do sistema não encontrado.');
+
+    if (ajusteId) {
+      if (lancs.some((l) => l.ajusteId !== ajusteId))
+        throw new BusinessError('Há lançamento de outra parceria na seleção. Só se concilia o que é deste ajuste.');
+      const contas = await this.repo.contasDoAjuste(ajusteId);
+      if (linhas.some((l) => !ehDoAjuste(l, contas)))
+        throw new BusinessError('Há linha de extrato de uma conta que este ajuste não declara.');
+    }
+
+    const motivo = motivoRecusa(
+      linhas.map((l) => ({ id: l.id, valor: l.valor, conciliado: !!l.grupo, ignorado: l.ignorado })),
+      lancs.map((l) => ({ id: l.id, tipo: l.tipo, valor: l.valor, conciliado: l.conciliado })),
+    );
+    if (motivo) throw new BusinessError(motivo);
+
+    return this.repo.criarGrupo({
+      extratoIds,
+      pagamentoIds,
+      receitaIds,
+      observacao: dados.observacao?.trim() || null,
+    });
+  }
+
+  /** Desfaz o par inteiro: as linhas e os lançamentos voltam a pendentes. */
+  async desfazerGrupo(id: string): Promise<void> {
+    if (!(await this.repo.desfazerGrupo(id))) throw new NotFoundError('Par de conciliação não encontrado.');
+  }
+
+  /**
+   * Confirma de uma vez os pares que o sistema sugeriu.
+   *
+   * **Não é conciliação automática.** A tela manda os ids das linhas que a
+   * pessoa está vendo com sugestão; o servidor **recalcula** a sugestão de cada
+   * uma (os lançamentos podem ter mudado desde que a tela abriu) e só concilia
+   * a que ainda tem exatamente um par. O resto fica para a mão, e a resposta
+   * diz quantas foram e por que as outras não.
+   */
+  async conciliarSugeridas(
+    extratoIds: string[],
+    filtros: { de?: string; ate?: string; ajusteId?: string; contaBancariaId?: string },
+  ): Promise<{ conciliadas: number; recusadas: string[] }> {
+    const pedidas = new Set(extratoIds.map(String));
+    const linhas = (await this.listar(filtros)).filter((l) => pedidas.has(l.id) && l.sugestao);
+    let conciliadas = 0;
+    const recusadas: string[] = [];
+    for (const l of linhas) {
+      try {
+        await this.criarGrupo(
+          l.sugestao!.tipo === 'PAGAMENTO'
+            ? { extratoIds: [l.id], pagamentoIds: [l.sugestao!.id] }
+            : { extratoIds: [l.id], receitaIds: [l.sugestao!.id] },
+          filtros.ajusteId,
+        );
+        conciliadas++;
+      } catch (e) {
+        recusadas.push(`${l.descricao}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    return { conciliadas, recusadas };
+  }
+
+  /**
+   * Ignora, reabre ou desfaz uma linha — e mantém a chamada da tela antiga.
+   *
+   * Com `pagamentoId`/`receitaId`, vira um par 1:1 (o caminho de antes do
+   * grupo). Sem eles e com `ignorado: false`, a linha que estiver num par tem
+   * o **par inteiro** desfeito: não existe meio par.
+   */
+  async conciliar(id: string, dados: ConciliarDTO, ajusteId?: string): Promise<LinhaExtrato> {
     const linha = await this.repo.buscarPorId(id);
     if (!linha) throw new NotFoundError('Lançamento do extrato não encontrado.');
 
     const pagamentoId = dados.pagamentoId?.trim() || null;
     const receitaId = dados.receitaId?.trim() || null;
-
-    if (pagamentoId && receitaId)
-      throw new BusinessError('Uma linha do extrato corresponde a um pagamento **ou** a uma receita, não aos dois.');
-
-    // Débito é saída; receita é entrada. Trocar os dois faria o extrato
-    // concordar com um lançamento de sinal oposto — e a conta continuaria
-    // fechando por acaso, que é o pior jeito de fechar.
-    if (linha.tipo === 'DEBITO' && receitaId)
-      throw new BusinessError('Esta linha é um débito: corresponde a um pagamento, não a uma receita.');
-    if (linha.tipo === 'CREDITO' && pagamentoId)
-      throw new BusinessError('Esta linha é um crédito: corresponde a uma receita, não a um pagamento.');
+    if (pagamentoId || receitaId) {
+      await this.criarGrupo(
+        { extratoIds: [id], pagamentoIds: pagamentoId ? [pagamentoId] : [], receitaIds: receitaId ? [receitaId] : [] },
+        ajusteId,
+      );
+      return (await this.repo.buscarPorId(id))!;
+    }
 
     const ignorado = dados.ignorado ?? false;
-    if (ignorado && (pagamentoId || receitaId))
-      throw new BusinessError('Linha ignorada não se concilia com lançamento.');
-
-    return this.repo.conciliar(id, {
-      pagamentoId,
-      receitaId,
-      ignorado,
-      observacao: dados.observacao?.trim() || null,
-    });
+    if (linha.grupo) {
+      if (ignorado) throw new BusinessError('Esta linha está num par de conciliação. Desfaça o par antes de ignorá-la.');
+      await this.repo.desfazerGrupo(linha.grupo.id);
+      return (await this.repo.buscarPorId(id))!;
+    }
+    return this.repo.ignorar(id, ignorado, dados.observacao?.trim() || null);
   }
 }

@@ -11,8 +11,8 @@ export interface LinhaExtrato {
   valor: number;
   tipo: TipoLancamentoExtrato;
   descricao: string;
-  pagamentoId: string | null;
-  receitaId: string | null;
+  /** O par de conciliação (grupo N:N) a que a linha pertence, com o número "P7". */
+  grupo: { id: string; numero: number } | null;
   conciliadoEm: string | null;
   ignorado: boolean;
   observacao: string | null;
@@ -37,11 +37,34 @@ export interface ResultadoImportacaoOfx {
   erros: string[];
 }
 
+/**
+ * Compatibilidade com a tela de antes do grupo: `pagamentoId`/`receitaId`
+ * viram um grupo 1:1; sem eles, a chamada ignora, reabre ou desfaz.
+ */
 export interface ConciliarDTO {
   pagamentoId?: string | null;
   receitaId?: string | null;
   ignorado?: boolean;
   observacao?: string | null;
+}
+
+/** Um par de conciliação de muitos para muitos. */
+export interface CriarGrupoDTO {
+  extratoIds?: string[];
+  pagamentoIds?: string[];
+  receitaIds?: string[];
+  observacao?: string | null;
+}
+
+/** Um lançamento do sistema na coluna da esquerda, conciliado ou não. */
+export interface LancamentoConciliacao {
+  id: string;
+  tipo: 'PAGAMENTO' | 'RECEITA';
+  descricao: string;
+  /** Sempre positivo; o tipo dá o sentido. */
+  valor: number;
+  data: string;
+  grupo: { id: string; numero: number } | null;
 }
 
 /**

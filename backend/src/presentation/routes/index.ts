@@ -175,6 +175,14 @@ routes.get('/conciliacao/pendentes', exigirPermissao('EXECUCAO_CONCILIACAO'), (r
 routes.get('/conciliacao/contas', exigirPermissao('EXECUCAO_CONCILIACAO'), (req, res, next) => conciliacao.contasDoExtrato(req, res, next));
 routes.post('/conciliacao/importar', exigirPermissao('EXECUCAO_CONCILIACAO'), uploadOfx, (req, res, next) => conciliacao.importar(req, res, next));
 routes.put('/conciliacao/:id', exigirPermissao('EXECUCAO_CONCILIACAO'), (req, res, next) => conciliacao.conciliar(req, res, next));
+// Conciliação N:N: a coluna do sistema, criar e desfazer pares, e confirmar
+// de uma vez as sugestões. Desfazer entra pela faixa de Edição, como o
+// "Desfazer" de antes (que era um PUT): exigir Total para corrigir o próprio
+// par trocaria um clique por um pedido ao administrador.
+routes.get('/conciliacao/lancamentos', exigirPermissao('EXECUCAO_CONCILIACAO'), (req, res, next) => conciliacao.lancamentos(req, res, next));
+routes.post('/conciliacao/grupos', exigirPermissao('EXECUCAO_CONCILIACAO'), (req, res, next) => conciliacao.criarGrupo(req, res, next));
+routes.delete('/conciliacao/grupos/:id', exigirPermissao('EXECUCAO_CONCILIACAO', { DELETE: 'UPDATE' }), (req, res, next) => conciliacao.desfazerGrupo(req, res, next));
+routes.post('/conciliacao/sugeridas', exigirPermissao('EXECUCAO_CONCILIACAO'), (req, res, next) => conciliacao.conciliarSugeridas(req, res, next));
 /*
  * Execução → Técnico: o realizado das metas, lançado ao longo do ano.
  *

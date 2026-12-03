@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Ban, Check, CheckCircle2, Loader2, RotateCcw, Upload } from 'lucide-react';
+import { AlertCircle, Ban, CheckCheck, Link2, Loader2, RotateCcw, Search, Upload, X } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Button } from '@/components/ui/Button';
-import { Badge } from '@/components/ui/Badge';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
+import { cn } from '@/lib/cn';
 import { usePermissoes } from '@/contexts/PermissoesContext';
 import { useAjusteExecucao } from '@/contexts/AjusteExecucaoContext';
 import { contasApi } from '@/services/contasBancarias.service';
@@ -12,22 +12,38 @@ import type { ContaBancaria } from '@/types/contaBancaria';
 import { conciliacaoApi } from '@/services/conciliacao.service';
 import { extrairMensagemErro } from '@/services/http';
 import { dataBr, formatarMoeda } from '@/lib/masks';
-import type {
-  ContaDoExtrato,
-  LancamentoPendente,
-  LinhaExtrato,
-  ResultadoImportacaoOfx,
+import {
+  somaExtrato,
+  somaLancamentos,
+  type ContaDoExtrato,
+  type LancamentoConciliacao,
+  type LinhaExtrato,
+  type ResultadoImportacaoOfx,
 } from '@/types/conciliacao';
 import { BANCO } from '@/lib/dominiosFaseV';
 
-type Filtro = 'pendentes' | 'conciliados' | 'ignorados' | 'todos';
-
 /**
- * "Banco do Brasil ag. 1478 c/ 123655-9" — como a conta do extrato se anuncia.
+ * Conciliação bancária — o sistema de um lado, o extrato do outro.
  *
- * Com mais de uma, lista todas: o usuário pode ter importado dois arquivos, e
- * saber qual deles é de outra parceria é metade da resposta.
+ * É a única tela que compara o que foi **lançado** com o que de fato
+ * **aconteceu na conta**: o banco é a testemunha. As duas colunas lado a lado
+ * são o jeito como o contador pensa a conferência, e o painel de soma embaixo é
+ * a régua — marque linhas dos dois lados, e o par só se confirma quando a
+ * diferença é zero no centavo.
+ *
+ * **De muitos para muitos.** A TED que paga duas notas, a folha lançada como
+ * um pagamento e paga em vários PIX, a transferência que soma três receitas:
+ * tudo vira um par (P1, P2…), com o mesmo número e a mesma cor nos dois lados.
+ *
+ * **Nada se concilia sozinho, e nada se ajusta para fechar.** A sugestão de par
+ * é só sugestão — "Conciliar todas as sugeridas" confirma de uma vez as que a
+ * pessoa está vendo. E diferença que não fecha não ganha lançamento de ajuste:
+ * ela é o que a conciliação existe para mostrar.
  */
+
+type FiltroLado = 'pendentes' | 'conciliados' | 'ignorados' | 'todos';
+
+/** "Banco do Brasil ag. 1478 c/ 123655-9" — para explicar extrato de outra conta. */
 const rotuloContas = (contas: ContaDoExtrato[]): string =>
   contas
     .map((c) => {
@@ -37,87 +53,87 @@ const rotuloContas = (contas: ContaDoExtrato[]): string =>
     })
     .join(' · ');
 
-const FILTROS: { key: Filtro; label: string }[] = [
-  { key: 'pendentes', label: 'A conciliar' },
-  { key: 'conciliados', label: 'Conciliados' },
-  { key: 'ignorados', label: 'Ignorados' },
-  { key: 'todos', label: 'Todos' },
-];
+const rotuloBanco = (codigo: number) => BANCO.find((b) => b.value === String(codigo))?.label ?? String(codigo);
 
 /**
- * Conciliação bancária.
- *
- * É a única tela do sistema que compara o que foi **lançado** com o que de fato
- * **aconteceu na conta**. Todo o resto — plano, cronograma, prestação — confia
- * no que alguém digitou; aqui o banco é a testemunha.
- *
- * Por isso ela revela duas coisas que nenhuma outra revela: o que saiu da conta
- * e ninguém lançou, e o que foi lançado duas vezes.
- *
- * A lista abre em **"A conciliar"** de propósito: o que já foi conferido não
- * pede atenção, e uma tela que mostra tudo misturado ensina a ignorá-la.
+ * A cor de cada par, pelo número. Classes **por extenso** — o Tailwind só gera
+ * o que consegue ler no código; classe montada em tempo de execução passaria no
+ * typecheck e não pintaria nada. O número (P7) é o que identifica; a cor é para
+ * o olho achar o outro lado.
  */
-/** "341 — Itaú Unibanco" a partir do código da tabela oficial. */
-const rotuloBanco = (codigo: number) =>
-  BANCO.find((b) => b.value === String(codigo))?.label ?? String(codigo);
+const CORES_PAR = [
+  'border-l-emerald-500 bg-emerald-50 dark:bg-emerald-500/10',
+  'border-l-sky-500 bg-sky-50 dark:bg-sky-500/10',
+  'border-l-amber-500 bg-amber-50 dark:bg-amber-500/10',
+  'border-l-violet-500 bg-violet-50 dark:bg-violet-500/10',
+  'border-l-pink-500 bg-pink-50 dark:bg-pink-500/10',
+  'border-l-cyan-500 bg-cyan-50 dark:bg-cyan-500/10',
+  'border-l-orange-500 bg-orange-50 dark:bg-orange-500/10',
+];
+const SELO_PAR = [
+  'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200',
+  'bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-200',
+  'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200',
+  'bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-200',
+  'bg-pink-100 text-pink-800 dark:bg-pink-500/20 dark:text-pink-200',
+  'bg-cyan-100 text-cyan-800 dark:bg-cyan-500/20 dark:text-cyan-200',
+  'bg-orange-100 text-orange-800 dark:bg-orange-500/20 dark:text-orange-200',
+];
+const corPar = (n: number) => CORES_PAR[(n - 1) % CORES_PAR.length];
+const seloPar = (n: number) => SELO_PAR[(n - 1) % SELO_PAR.length];
+
+const chaveLanc = (l: { tipo: string; id: string }) => `${l.tipo}:${l.id}`;
+const reais = (c: number) => formatarMoeda(c / 100);
+
+/** Busca por texto ou valor ("1.688", "1688,07"). */
+function casaBusca(q: string, texto: string, valor: number): boolean {
+  const t = q.trim().toLowerCase();
+  if (!t) return true;
+  if (texto.toLowerCase().includes(t)) return true;
+  const digitos = t.replace(/[^\d,]/g, '').replace(',', '.');
+  return !!digitos && Math.abs(valor).toFixed(2).includes(digitos);
+}
 
 export function Conciliacao() {
   const { pode } = usePermissoes();
   const podeEditar = pode('EXECUCAO_CONCILIACAO', 'EDICAO');
+  const { ajusteId } = useAjusteExecucao();
 
   const [linhas, setLinhas] = useState<LinhaExtrato[]>([]);
-  const [filtro, setFiltro] = useState<Filtro>('pendentes');
+  const [lancamentos, setLancamentos] = useState<LancamentoConciliacao[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
   const [resultado, setResultado] = useState<ResultadoImportacaoOfx | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [de, setDe] = useState('');
   const [ate, setAte] = useState('');
-  const [lancamentos, setLancamentos] = useState<LancamentoPendente[]>([]);
-
-  /*
-   * A janela dos lançamentos pendentes: o **exercício corrente**.
-   *
-   * O filtro da tela nasce vazio, e para o extrato isso significa "tudo" —
-   * comportamento que não muda, porque linha antiga ainda pendente precisa
-   * aparecer. Mas "tudo" não serve aqui: varrer os pagamentos do órgão desde
-   * sempre responde mais do que se quer ler.
-   *
-   * **A primeira versão usava os últimos 90 dias, e era a unidade errada.** Em
-   * setembro, uma janela de 90 dias começa em julho — e escondia por completo
-   * os pagamentos de maio e junho, que é exatamente o que a conciliação tem a
-   * fazer. A tela abria vazia parecendo que não havia nada a conciliar.
-   *
-   * O exercício é a unidade certa porque é a do resto do sistema: a prestação
-   * é anual, o plano é por exercício, e a conciliação existe para fechar o ano.
-   * Um ano de lançamentos de um órgão é consulta pequena — o índice
-   * `[clienteId, dataPagamento]` serve exatamente a ela.
-   */
-  const janelaPendentes = useMemo(() => {
-    const exercicio = new Date().getFullYear();
-    if (de && ate) return { de, ate, padrao: false, exercicio };
-    return {
-      de: de || `${exercicio}-01-01`,
-      ate: ate || `${exercicio}-12-31`,
-      padrao: true,
-      exercicio,
-    };
-  }, [de, ate]);
-  // A conciliação acontece dentro de um ajuste: só as contas dele, e só os
-  // lançamentos dele. O portão garante que ele existe.
-  const { ajusteId } = useAjusteExecucao();
-
-  /*
-   * E **uma conta de cada vez**, quando o usuário escolhe uma.
-   *
-   * A parceria costuma ter uma conta por fonte de recurso, e o extrato é
-   * sempre de uma só: sem escolher, o movimento das três contas do convênio
-   * era confrontado com o extrato de uma delas, e o que não casava parecia
-   * pendência. "Todas" continua sendo o padrão, porque é o que responde
-   * "sobrou alguma coisa em qualquer conta?".
-   */
   const [contaBancariaId, setContaBancariaId] = useState('');
   const [contas, setContas] = useState<ContaBancaria[]>([]);
+  const [contasExtrato, setContasExtrato] = useState<ContaDoExtrato[]>([]);
+  const [enviando, setEnviando] = useState(false);
+  const [ocupado, setOcupado] = useState(false);
+  const arquivo = useRef<HTMLInputElement>(null);
+
+  const [filtroSis, setFiltroSis] = useState<FiltroLado>('pendentes');
+  const [filtroExt, setFiltroExt] = useState<FiltroLado>('pendentes');
+  const [buscaSis, setBuscaSis] = useState('');
+  const [buscaExt, setBuscaExt] = useState('');
+  const [selSis, setSelSis] = useState<Set<string>>(new Set());
+  const [selExt, setSelExt] = useState<Set<string>>(new Set());
+
+  // Data pela metade não vai ao servidor (o <input type="date"> aceita ano de
+  // cinco dígitos enquanto se digita, e o servidor recusaria).
+  const periodo = (v: string) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined);
+  const filtros = useMemo(
+    () => ({
+      de: periodo(de),
+      ate: periodo(ate),
+      ajusteId: ajusteId ?? undefined,
+      contaBancariaId: contaBancariaId || undefined,
+    }),
+    [de, ate, ajusteId, contaBancariaId],
+  );
 
   useEffect(() => {
     let vivo = true;
@@ -125,98 +141,52 @@ export function Conciliacao() {
       .listar(true, ajusteId ?? undefined)
       .then((r) => vivo && setContas(r))
       .catch(() => vivo && setContas([]));
-    // Trocar de parceria invalida a escolha: a conta da anterior não existe
-    // aqui, e manter o id filtraria por algo que a lista não mostra.
+    // Trocar de parceria invalida a escolha: a conta da anterior não existe aqui.
     setContaBancariaId('');
     return () => {
       vivo = false;
     };
   }, [ajusteId]);
-  const [enviando, setEnviando] = useState(false);
-  const [agindo, setAgindo] = useState<string | null>(null);
-  const arquivo = useRef<HTMLInputElement>(null);
-
-  /*
-   * Data pela metade não vai ao servidor.
-   *
-   * O `<input type="date">` entrega o ano com **mais de quatro dígitos** quando
-   * se digita um a mais (`20267-06-01`), e o servidor respondia 500 — "Erro
-   * interno do servidor" numa tela em que o usuário só estava escolhendo o
-   * período. O servidor passou a recusar com mensagem; aqui nem se pergunta.
-   */
-  const periodo = (v: string) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined);
 
   useEffect(() => {
     let vivo = true;
     setCarregando(true);
-    conciliacaoApi
-      .listar({
-        de: periodo(de),
-        ate: periodo(ate),
-        ajusteId: ajusteId ?? undefined,
-        contaBancariaId: contaBancariaId || undefined,
+    Promise.all([conciliacaoApi.listar(filtros), conciliacaoApi.lancamentos(filtros)])
+      .then(([ext, sis]) => {
+        if (!vivo) return;
+        setLinhas(ext);
+        setLancamentos(sis);
+        // A seleção vale só para o que ainda está na tela e pendente.
+        setSelExt((s) => new Set([...s].filter((id) => ext.some((l) => l.id === id && !l.grupo && !l.ignorado))));
+        setSelSis((s) => new Set([...s].filter((k) => sis.some((l) => chaveLanc(l) === k && !l.grupo))));
       })
-      .then((r) => vivo && setLinhas(r))
-      .catch((e) => vivo && setErro(extrairMensagemErro(e, 'Falha ao carregar o extrato.')))
+      .catch((e) => vivo && setErro(extrairMensagemErro(e, 'Falha ao carregar a conciliação.')))
       .finally(() => vivo && setCarregando(false));
     return () => {
       vivo = false;
     };
-  }, [refreshKey, de, ate, ajusteId, contaBancariaId]);
+  }, [refreshKey, filtros]);
 
-  /*
-   * De quais contas é o extrato — carregado **só quando a lista está vazia**.
-   *
-   * É o que separa "nenhum extrato importado" de "o extrato é de outra conta".
-   * Dentro de um ajuste as linhas são recortadas pelas contas dele, e um
-   * extrato de outra conta some por inteiro: sem esta resposta a tela mandava
-   * importar de novo um arquivo que já tinha entrado.
-   */
-  const [contasExtrato, setContasExtrato] = useState<ContaDoExtrato[]>([]);
-  const listaVazia = !carregando && linhas.length === 0;
-
+  // De quais contas é o extrato — só quando a lista vem vazia, para separar
+  // "nenhum extrato importado" de "o extrato é de outra conta".
+  const extratoVazio = !carregando && linhas.length === 0;
   useEffect(() => {
-    if (!listaVazia) return;
+    if (!extratoVazio) return;
     let vivo = true;
     conciliacaoApi
-      .contasDoExtrato({ de: periodo(de), ate: periodo(ate) })
+      .contasDoExtrato({ de: filtros.de, ate: filtros.ate })
       .then((r) => vivo && setContasExtrato(r))
       .catch(() => vivo && setContasExtrato([]));
     return () => {
       vivo = false;
     };
-  }, [listaVazia, de, ate, refreshKey]);
-
-  /*
-   * O outro lado: o que o sistema lançou e o banco ainda não confirmou.
-   *
-   * Consulta separada, e não um recorte das linhas do extrato, porque a
-   * pergunta é a inversa — e vale **antes** de existir extrato. Sem ela, a aba
-   * "A conciliar" abria vazia dizendo "nenhum extrato importado", como se não
-   * houvesse nada a conciliar quando havia dez pagamentos esperando.
-   *
-   * Falha em silêncio: o extrato é o conteúdo principal da tela, e um erro
-   * nesta consulta não pode esconder aquele.
-   */
-  useEffect(() => {
-    let vivo = true;
-    conciliacaoApi
-      .pendentes({
-        ...janelaPendentes,
-        ajusteId: ajusteId ?? undefined,
-        contaBancariaId: contaBancariaId || undefined,
-      })
-      .then((r) => vivo && setLancamentos(r))
-      .catch(() => vivo && setLancamentos([]));
-    return () => {
-      vivo = false;
-    };
-  }, [refreshKey, janelaPendentes.de, janelaPendentes.ate, ajusteId, contaBancariaId]);
+  }, [extratoVazio, filtros.de, filtros.ate, refreshKey]);
 
   const recarregar = () => setRefreshKey((k) => k + 1);
 
   async function importar(file: File) {
     setErro(null);
+    setAviso(null);
     setResultado(null);
     setEnviando(true);
     try {
@@ -230,34 +200,147 @@ export function Conciliacao() {
     }
   }
 
-  async function agir(id: string, dados: Parameters<typeof conciliacaoApi.conciliar>[1]) {
+  /** Executa uma ação que muda o estado e recarrega as duas colunas. */
+  async function agir(fn: () => Promise<string | void>) {
     setErro(null);
-    setAgindo(id);
+    setAviso(null);
+    setOcupado(true);
     try {
-      await conciliacaoApi.conciliar(id, dados);
+      const msg = await fn();
+      if (msg) setAviso(msg);
       recarregar();
     } catch (e) {
       setErro(extrairMensagemErro(e, 'Não foi possível atualizar a conciliação.'));
     } finally {
-      setAgindo(null);
+      setOcupado(false);
     }
   }
 
-  const visiveis = linhas.filter((l) => {
-    if (filtro === 'todos') return true;
-    if (filtro === 'ignorados') return l.ignorado;
-    if (filtro === 'conciliados') return !!l.conciliadoEm && !l.ignorado;
-    return !l.conciliadoEm && !l.ignorado;
+  // ---- Derivados ----
+  const lancPorChave = useMemo(() => new Map(lancamentos.map((l) => [chaveLanc(l), l])), [lancamentos]);
+  const linhasSel = linhas.filter((l) => selExt.has(l.id));
+  const lancSel = [...selSis].map((k) => lancPorChave.get(k)).filter((l): l is LancamentoConciliacao => !!l);
+  const somaSelSis = somaLancamentos(lancSel);
+  const somaSelExt = somaExtrato(linhasSel);
+  const diferencaSel = somaSelSis - somaSelExt;
+  const temDoisLados = lancSel.length > 0 && linhasSel.length > 0;
+  const podeConciliar = podeEditar && temDoisLados && diferencaSel === 0 && !ocupado;
+
+  /** A chave do lançamento sugerido para cada linha do extrato. */
+  const sugeridoPara = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const l of linhas) if (l.sugestao) m.set(l.id, `${l.sugestao.tipo}:${l.sugestao.id}`);
+    return m;
+  }, [linhas]);
+  const sugeridos = new Set(sugeridoPara.values());
+  const comSugestao = linhas.filter((l) => l.sugestao && !l.grupo && !l.ignorado);
+
+  const extPend = linhas.filter((l) => !l.grupo && !l.ignorado);
+  const sisPend = lancamentos.filter((l) => !l.grupo);
+  const pares = new Set([...linhas, ...lancamentos].map((x) => x.grupo?.id).filter(Boolean)).size;
+  const totalSis = somaLancamentos(lancamentos);
+  const totalExt = somaExtrato(linhas.filter((l) => !l.ignorado));
+
+  const visExt = linhas.filter((l) => {
+    const ok =
+      filtroExt === 'todos' ||
+      (filtroExt === 'ignorados' ? l.ignorado : filtroExt === 'conciliados' ? !!l.grupo : !l.grupo && !l.ignorado);
+    return ok && casaBusca(buscaExt, l.descricao, l.valor);
+  });
+  const visSis = lancamentos.filter((l) => {
+    const ok = filtroSis === 'todos' || (filtroSis === 'conciliados' ? !!l.grupo : !l.grupo);
+    return ok && casaBusca(buscaSis, l.descricao, l.valor);
   });
 
-  const pendentes = linhas.filter((l) => !l.conciliadoEm && !l.ignorado);
-  const saldoPendente = pendentes.reduce((s, l) => s + l.valor, 0);
+  // ---- Seleção ----
+  function alternarExt(l: LinhaExtrato) {
+    if (l.grupo || l.ignorado || !podeEditar) return;
+    const marcar = !selExt.has(l.id);
+    setSelExt((s) => {
+      const n = new Set(s);
+      if (marcar) n.add(l.id);
+      else n.delete(l.id);
+      return n;
+    });
+    // Atalho: marcar a linha com sugestão marca junto o lançamento sugerido.
+    const sug = sugeridoPara.get(l.id);
+    if (marcar && sug && !lancPorChave.get(sug)?.grupo) setSelSis((s) => new Set(s).add(sug));
+  }
+  function alternarSis(l: LancamentoConciliacao) {
+    if (l.grupo || !podeEditar) return;
+    const k = chaveLanc(l);
+    setSelSis((s) => {
+      const n = new Set(s);
+      if (n.has(k)) n.delete(k);
+      else n.add(k);
+      return n;
+    });
+  }
+  const limpar = () => {
+    setSelExt(new Set());
+    setSelSis(new Set());
+  };
+
+  // ---- Ações ----
+  const conciliarSelecionados = () =>
+    agir(async () => {
+      const g = await conciliacaoApi.criarGrupo(
+        {
+          extratoIds: linhasSel.map((l) => l.id),
+          pagamentoIds: lancSel.filter((l) => l.tipo === 'PAGAMENTO').map((l) => l.id),
+          receitaIds: lancSel.filter((l) => l.tipo === 'RECEITA').map((l) => l.id),
+        },
+        filtros,
+      );
+      limpar();
+      return `Par P${g.numero} conciliado: ${linhasSel.length} linha(s) do extrato × ${lancSel.length} lançamento(s).`;
+    });
+
+  const conciliarSugeridas = () =>
+    agir(async () => {
+      const r = await conciliacaoApi.conciliarSugeridas(comSugestao.map((l) => l.id), filtros);
+      limpar();
+      return r.recusadas.length
+        ? `${r.conciliadas} par(es) conciliado(s). ${r.recusadas.length} ficaram para conferir à mão: ${r.recusadas.slice(0, 3).join(' · ')}`
+        : `${r.conciliadas} par(es) sugerido(s) conciliado(s).`;
+    });
+
+  const desfazer = (grupo: { id: string; numero: number }) =>
+    agir(async () => {
+      await conciliacaoApi.desfazerGrupo(grupo.id);
+      return `Par P${grupo.numero} desfeito: as linhas voltaram para "a conciliar".`;
+    });
+
+  const ignorar = (l: LinhaExtrato, ignorado: boolean) =>
+    agir(async () => {
+      await conciliacaoApi.conciliar(l.id, { ignorado });
+      setSelExt((s) => {
+        const n = new Set(s);
+        n.delete(l.id);
+        return n;
+      });
+    });
+
+  const ignorarSelecionadas = () =>
+    agir(async () => {
+      for (const l of linhasSel) await conciliacaoApi.conciliar(l.id, { ignorado: true });
+      const n = linhasSel.length;
+      limpar();
+      return `${n} linha(s) marcada(s) como ignorada(s).`;
+    });
+
+  // ---- Render ----
+  const ajudaDock = !temDoisLados
+    ? 'Marque linhas nos dois lados. Elas podem ser várias de cada lado.'
+    : diferencaSel !== 0
+      ? `Diferença de ${reais(Math.abs(diferencaSel))} — o par só fecha com valores iguais no centavo.`
+      : 'Valores iguais no centavo: pronto para conciliar.';
 
   return (
     <>
       <PageHeader
         title="Conciliação Bancária"
-        subtitle="O extrato do banco confrontado com o que foi lançado. Importe o OFX e confirme os pares."
+        subtitle="O que foi lançado no sistema confrontado com o extrato do banco. Marque os dois lados e confirme o par."
         actions={
           podeEditar && (
             <>
@@ -283,16 +366,18 @@ export function Conciliacao() {
           <span>{erro}</span>
         </div>
       )}
-
-      {/* O resultado diz quantas já existiam: reimportar um período que se
-          sobrepõe é o caso comum, e sem esse número o usuário acha que o
-          arquivo não entrou. */}
+      {aviso && (
+        <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
+          {aviso}
+        </div>
+      )}
       {resultado && (
         <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
           <p>
             <strong>{resultado.novas}</strong> transação(ões) importada(s) de {resultado.lidas} lidas
             {resultado.repetidas > 0 && ` · ${resultado.repetidas} já existiam (não duplicadas)`}
-            {resultado.periodo.inicial && ` · período ${dataBr(resultado.periodo.inicial)} a ${dataBr(resultado.periodo.final ?? resultado.periodo.inicial)}`}
+            {resultado.periodo.inicial &&
+              ` · período ${dataBr(resultado.periodo.inicial)} a ${dataBr(resultado.periodo.final ?? resultado.periodo.inicial)}`}
           </p>
           {resultado.erros.length > 0 && (
             <ul className="mt-2 list-disc pl-5 text-xs">
@@ -304,26 +389,8 @@ export function Conciliacao() {
         </div>
       )}
 
+      {/* Filtros: a conta antes das datas, porque é o recorte principal. */}
       <div className="mb-4 flex flex-wrap items-end gap-3">
-        <div className="flex flex-wrap items-center gap-1 rounded-xl border border-ink-200 p-1 dark:border-ink-700">
-          {FILTROS.map((f) => (
-            <button
-              key={f.key}
-              type="button"
-              onClick={() => setFiltro(f.key)}
-              className={`focus-ring rounded-lg px-3 py-1.5 text-sm transition-colors ${
-                filtro === f.key
-                  ? 'bg-brand-500 font-medium text-white'
-                  : 'text-ink-600 hover:bg-ink-100 dark:text-ink-300 dark:hover:bg-ink-800'
-              }`}
-            >
-              {f.label}
-              {f.key === 'pendentes' && pendentes.length > 0 && ` (${pendentes.length})`}
-            </button>
-          ))}
-        </div>
-        {/* A conta vem antes das datas: ela é o recorte principal desta tela,
-            e o período só afina o que já foi recortado. */}
         {contas.length > 0 && (
           <div className="w-64">
             <Select
@@ -333,10 +400,7 @@ export function Conciliacao() {
               onChange={(ev) => setContaBancariaId(ev.target.value)}
               options={[
                 { value: '', label: 'Todas as contas do ajuste' },
-                ...contas.map((c) => ({
-                  value: c.id,
-                  label: c.apelido || `${c.conta} — ${rotuloBanco(c.banco)}`,
-                })),
+                ...contas.map((c) => ({ value: c.id, label: c.apelido || `${c.conta} — ${rotuloBanco(c.banco)}` })),
               ]}
             />
           </div>
@@ -347,292 +411,407 @@ export function Conciliacao() {
         <div className="w-40">
           <Input label="Até" name="ate" type="date" value={ate} onChange={(e) => setAte(e.target.value)} />
         </div>
+        {podeEditar && comSugestao.length > 0 && (
+          <Button variant="secondary" onClick={conciliarSugeridas} disabled={ocupado} className="ml-auto">
+            <CheckCheck className="h-4 w-4" />
+            Conciliar todas as sugeridas ({comSugestao.length})
+          </Button>
+        )}
       </div>
 
-      {pendentes.length > 0 && (
-        <p className="mb-3 text-sm text-ink-500 dark:text-ink-400">
-          {pendentes.length} linha(s) a conciliar · saldo{' '}
-          <strong className="text-ink-800 dark:text-ink-100">{formatarMoeda(saldoPendente)}</strong>
-        </p>
-      )}
+      {/* Os totais — "quanto falta" em segundos. */}
+      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <Kpi rotulo="Sistema" valor={reais(totalSis)} legenda="receitas − pagamentos no período" />
+        <Kpi rotulo="Extrato" valor={reais(totalExt)} legenda="créditos − débitos (sem ignorados)" />
+        <Kpi
+          rotulo="Diferença"
+          valor={reais(totalSis - totalExt)}
+          legenda={totalSis === totalExt ? 'sistema e extrato batem' : 'sistema − extrato'}
+          tom={totalSis === totalExt ? 'ok' : 'atencao'}
+        />
+        <Kpi rotulo="Pares conciliados" valor={String(pares)} legenda={`${linhas.filter((l) => l.grupo).length} linha(s) do extrato`} />
+        <Kpi
+          rotulo="Pendentes"
+          valor={String(extPend.length + sisPend.length)}
+          legenda={`${extPend.length} no extrato · ${sisPend.length} no sistema`}
+        />
+      </div>
 
       {carregando ? (
         <div className="py-12 text-center">
           <Loader2 className="mx-auto h-5 w-5 animate-spin text-brand-500" />
         </div>
-      ) : visiveis.length === 0 ? (
-        <div className="rounded-xl border border-ink-200 px-4 py-10 text-center text-sm text-ink-400 dark:border-ink-700">
-          {linhas.length === 0 ? (
-            contasExtrato.length > 0 ? (
-              /*
-               * Há extrato — só não é deste ajuste.
-               *
-               * Dizer "importe o OFX" aqui mandaria repetir uma importação que
-               * já deu certo, e o usuário repetiria quantas vezes fossem
-               * necessárias sem nunca ver uma linha. O que falta é o vínculo
-               * entre a conta do extrato e a parceria, e é ele que a frase
-               * aponta — nomeando a conta que de fato foi importada.
-               */
-              <>
-                <p className="text-ink-600 dark:text-ink-300">
-                  O extrato importado é de outra conta: {rotuloContas(contasExtrato)}.
-                </p>
-                <p className="mt-1">
-                  Esta parceria só mostra o extrato das contas que ela declara, em{' '}
-                  <strong>Ajuste → Fontes de Recursos e Contas</strong>. Declare a conta acima ali,
-                  ou importe o OFX da conta certa.
-                </p>
-              </>
-            ) : lancamentos.length > 0 ? (
-              // Com lançamentos esperando, "nada a conciliar" seria falso: há
-              // o que conferir, falta o lado do banco.
-              'Extrato ainda não importado — os lançamentos abaixo estão esperando o confronto. Baixe o OFX no internet banking e use o botão acima.'
-            ) : (
-              'Nenhum extrato importado. Baixe o OFX no internet banking e use o botão acima.'
-            )
-          ) : filtro === 'pendentes' ? (
-            'Nada a conciliar no período. Tudo conferido.'
-          ) : (
-            'Nenhuma linha neste filtro.'
-          )}
-        </div>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-ink-200 dark:border-ink-700">
-          {/*
-            `table-fixed`: as larguras são do cabeçalho, não do conteúdo. Sem
-            isso o histórico do banco ("TRANSFERÊNCIA RECEBIDA - 26/02 16:56
-            PREFEITURA…") esticava a coluna e empurrava "Ações" para fora da
-            tela — os botões Conciliar e Ignorar existiam e ninguém os achava.
-            O texto longo é cortado com reticências e aparece inteiro no title.
-          */}
-          <table className="w-full min-w-[980px] table-fixed text-sm">
-            <thead className="bg-ink-50/70 text-left text-[11px] uppercase tracking-wide text-ink-400 dark:bg-ink-800/40">
-              <tr>
-                <th className="w-28 px-3 py-2 font-medium">Data</th>
-                <th className="px-3 py-2 font-medium">Histórico do banco</th>
-                <th className="w-36 px-3 py-2 text-right font-medium">Valor</th>
-                <th className="w-[28%] px-3 py-2 font-medium">Lançamento no sistema</th>
-                <th className="w-52 px-3 py-2 text-center font-medium">Ações</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-ink-100 dark:divide-ink-800">
-              {visiveis.map((l) => (
-                <tr key={l.id} className="hover:bg-ink-50/50 dark:hover:bg-ink-800/20">
-                  <td className="px-3 py-2 tabular-nums text-ink-600 dark:text-ink-300">{dataBr(l.data)}</td>
-                  <td className="px-3 py-2">
-                    <span className="block truncate text-ink-800 dark:text-ink-100" title={l.descricao}>
-                      {l.descricao}
+        <div className="grid gap-4 lg:grid-cols-2">
+          {/* ---- Sistema ---- */}
+          <Coluna
+            titulo="Lançamentos do sistema"
+            subtitulo="Pagamentos e receitas desta parceria no período."
+            filtro={filtroSis}
+            filtros={['pendentes', 'conciliados', 'todos']}
+            onFiltro={setFiltroSis}
+            busca={buscaSis}
+            onBusca={setBuscaSis}
+            contagem={`${sisPend.length} pendente(s) · ${lancamentos.length - sisPend.length} conciliado(s)`}
+          >
+            {visSis.length === 0 ? (
+              <Vazio>
+                {lancamentos.length === 0
+                  ? 'Nenhum pagamento ou receita lançado no período. Se o que você procura é de outro período, ajuste o De e o Até.'
+                  : 'Nenhum lançamento neste filtro.'}
+              </Vazio>
+            ) : (
+              visSis.map((l) => {
+                const k = chaveLanc(l);
+                const sel = selSis.has(k);
+                return (
+                  <Linha
+                    key={k}
+                    selecionada={sel}
+                    grupo={l.grupo}
+                    sugerida={!l.grupo && sugeridos.has(k)}
+                    habilitada={podeEditar && !l.grupo}
+                    onAlternar={() => alternarSis(l)}
+                    data={l.data}
+                    titulo={l.descricao}
+                    sub={l.tipo === 'RECEITA' ? 'Receita' : 'Pagamento'}
+                    valor={l.tipo === 'RECEITA' ? l.valor : -l.valor}
+                    onDesfazer={podeEditar && l.grupo ? () => desfazer(l.grupo!) : undefined}
+                    ocupado={ocupado}
+                  />
+                );
+              })
+            )}
+          </Coluna>
+
+          {/* ---- Extrato ---- */}
+          <Coluna
+            titulo="Extrato do banco (OFX)"
+            subtitulo="As transações como o banco as registrou."
+            filtro={filtroExt}
+            filtros={['pendentes', 'conciliados', 'ignorados', 'todos']}
+            onFiltro={setFiltroExt}
+            busca={buscaExt}
+            onBusca={setBuscaExt}
+            contagem={`${extPend.length} pendente(s) · ${linhas.filter((l) => l.grupo).length} conciliada(s) · ${linhas.filter((l) => l.ignorado).length} ignorada(s)`}
+          >
+            {linhas.length === 0 ? (
+              <Vazio>
+                {contasExtrato.length > 0 ? (
+                  <>
+                    <span className="block text-ink-600 dark:text-ink-300">
+                      O extrato importado é de outra conta: {rotuloContas(contasExtrato)}.
                     </span>
-                    {l.observacao && (
-                      <span className="block truncate text-xs text-ink-400">{l.observacao}</span>
-                    )}
-                  </td>
-                  <td
-                    className={`px-3 py-2 text-right tabular-nums ${
-                      l.valor < 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'
-                    }`}
-                  >
-                    {formatarMoeda(l.valor)}
-                  </td>
-                  <td className="px-3 py-2">
-                    {l.ignorado ? (
-                      <Badge tone="neutral">Ignorado</Badge>
-                    ) : l.conciliadoEm ? (
-                      <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        <span className="text-xs">Conciliado</span>
-                      </span>
-                    ) : l.sugestao ? (
-                      <span className="block truncate text-ink-600 dark:text-ink-300" title={l.sugestao.descricao}>
-                        {l.sugestao.descricao}
-                        <span className="ml-1 text-xs text-ink-400">
-                          {formatarMoeda(l.sugestao.valor)} · {dataBr(l.sugestao.data)}
-                        </span>
-                      </span>
-                    ) : (
-                      /* Sem sugestão é informação, não falha: ou não há
-                         lançamento correspondente — e aí falta lançar —, ou há
-                         mais de um candidato idêntico e o sistema se cala de
-                         propósito. */
-                      <span className="text-xs text-amber-600 dark:text-amber-400">
-                        Sem correspondência automática
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-3 py-2">
-                    {podeEditar && (
-                      <div className="flex items-center justify-center gap-1">
-                        {agindo === l.id ? (
-                          <Loader2 className="h-4 w-4 animate-spin text-brand-500" />
-                        ) : l.conciliadoEm || l.ignorado ? (
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => agir(l.id, { pagamentoId: null, receitaId: null, ignorado: false })}
-                          >
-                            <RotateCcw className="h-3.5 w-3.5" />
-                            Desfazer
-                          </Button>
-                        ) : (
-                          <>
-                            {l.sugestao && (
-                              <Button
-                                type="button"
-                                size="sm"
-                                onClick={() =>
-                                  agir(
-                                    l.id,
-                                    l.sugestao!.tipo === 'PAGAMENTO'
-                                      ? { pagamentoId: l.sugestao!.id }
-                                      : { receitaId: l.sugestao!.id },
-                                  )
-                                }
-                              >
-                                <Check className="h-3.5 w-3.5" />
-                                Conciliar
-                              </Button>
-                            )}
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => agir(l.id, { ignorado: true })}
-                              title="Tarifa, rendimento, transferência entre contas próprias"
-                            >
-                              <Ban className="h-3.5 w-3.5" />
-                              Ignorar
-                            </Button>
-                          </>
-                        )}
-                      </div>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                    Esta parceria só mostra o extrato das contas que ela declara, em{' '}
+                    <strong>Ajuste → Fontes de Recursos e Contas</strong>.
+                  </>
+                ) : (
+                  'Nenhum extrato importado. Baixe o OFX no internet banking e use o botão "Importar OFX".'
+                )}
+              </Vazio>
+            ) : visExt.length === 0 ? (
+              <Vazio>{filtroExt === 'pendentes' ? 'Nada a conciliar no extrato. Tudo conferido.' : 'Nenhuma linha neste filtro.'}</Vazio>
+            ) : (
+              visExt.map((l) => (
+                <Linha
+                  key={l.id}
+                  selecionada={selExt.has(l.id)}
+                  grupo={l.grupo}
+                  ignorada={l.ignorado}
+                  habilitada={podeEditar && !l.grupo && !l.ignorado}
+                  onAlternar={() => alternarExt(l)}
+                  data={l.data}
+                  titulo={l.descricao}
+                  sub={
+                    l.ignorado
+                      ? 'Ignorada'
+                      : !l.grupo && l.sugestao
+                        ? `Sugestão: ${l.sugestao.descricao}`
+                        : undefined
+                  }
+                  subTom={!l.grupo && l.sugestao ? 'sugestao' : undefined}
+                  valor={l.valor}
+                  onDesfazer={podeEditar && l.grupo ? () => desfazer(l.grupo!) : undefined}
+                  onIgnorar={podeEditar && !l.grupo ? () => ignorar(l, !l.ignorado) : undefined}
+                  rotuloIgnorar={l.ignorado ? 'Reabrir' : 'Ignorar'}
+                  ocupado={ocupado}
+                />
+              ))
+            )}
+          </Coluna>
         </div>
       )}
 
-      {/*
-        O outro lado da conciliação, só na aba "A conciliar".
-
-        Nas outras o recorte é sobre linhas do extrato ("conciliados",
-        "ignorados"), e uma lista de lançamentos ali não responderia ao filtro
-        escolhido — apareceria como ruído fixo no rodapé de toda aba.
-      */}
-      {/*
-        A seção aparece **mesmo vazia**, e isso é correção de um erro meu.
-
-        Escondê-la quando não há lançamentos fazia a tela ficar idêntica à de
-        antes desta funcionalidade existir — e foi o que aconteceu quando a
-        janela padrão (90 dias) não alcançava os lançamentos de maio: o usuário
-        via "nenhum extrato importado" e concluía, com razão, que nada tinha
-        sido feito. Dizer "procurei no exercício X e não achei" custa três
-        linhas e é verificável; o silêncio não é.
-      */}
-      {filtro === 'pendentes' && (
-        <div className="mt-6">
-          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="text-sm font-semibold text-ink-800 dark:text-ink-100">
-              Lançados no sistema, ainda sem correspondência no extrato
-              <span className="ml-2 font-normal text-ink-400">
-                {janelaPendentes.padrao
-                  ? `· exercício ${janelaPendentes.exercicio}`
-                  : `· ${dataBr(janelaPendentes.de)} a ${dataBr(janelaPendentes.ate)}`}
-              </span>
-            </h3>
-            <span className="text-sm text-ink-500 dark:text-ink-400">
-              {lancamentos.length} lançamento(s) · saldo{' '}
-              <strong className="text-ink-800 dark:text-ink-100">
-                {formatarMoeda(lancamentos.reduce((s, l) => s + Math.abs(l.valor), 0))}
-              </strong>
-            </span>
-          </div>
-
-          {lancamentos.length === 0 ? (
-            <div className="rounded-xl border border-ink-200 px-4 py-8 text-center text-sm text-ink-400 dark:border-ink-700">
-              Nenhum pagamento ou receita sem correspondência no período. Se o que você procura é de
-              outro exercício, ajuste o <strong>De</strong> e o <strong>Até</strong> acima.
+      {/* O painel de soma: a régua do par. */}
+      {podeEditar && (
+        <div className="sticky bottom-0 z-20 -mx-4 mt-4 border-t-2 border-brand-500 bg-white/95 px-4 py-3 shadow-[0_-6px_18px_rgba(15,23,42,0.08)] backdrop-blur dark:bg-ink-900/95 sm:-mx-6 sm:px-6">
+          <div className="grid items-center gap-3 md:grid-cols-[1fr_1fr_1fr_auto]">
+            <Soma rotulo="Selecionado no sistema" valor={reais(somaSelSis)} legenda={`${lancSel.length} lançamento(s)`} />
+            <Soma rotulo="Selecionado no extrato" valor={reais(somaSelExt)} legenda={`${linhasSel.length} linha(s)`} />
+            <Soma
+              rotulo="Diferença"
+              valor={reais(diferencaSel)}
+              legenda="tem de ser zero para conciliar"
+              tom={!temDoisLados ? undefined : diferencaSel === 0 ? 'ok' : 'erro'}
+            />
+            <div className="flex flex-col gap-1.5">
+              <div className="flex flex-wrap gap-2">
+                <Button onClick={conciliarSelecionados} disabled={!podeConciliar}>
+                  {ocupado ? <Loader2 className="h-4 w-4 animate-spin" /> : <Link2 className="h-4 w-4" />}
+                  Conciliar selecionados
+                </Button>
+                {linhasSel.length > 0 && lancSel.length === 0 && (
+                  <Button variant="secondary" onClick={ignorarSelecionadas} disabled={ocupado} title="Tarifa, rendimento, transferência entre contas próprias">
+                    <Ban className="h-4 w-4" />
+                    Ignorar
+                  </Button>
+                )}
+                <Button variant="ghost" onClick={limpar} disabled={!selExt.size && !selSis.size}>
+                  <X className="h-4 w-4" />
+                  Limpar
+                </Button>
+              </div>
+              <p className={cn('text-xs', temDoisLados && diferencaSel !== 0 ? 'text-red-600 dark:text-red-400' : 'text-ink-400')}>
+                {ajudaDock}
+              </p>
             </div>
-          ) : (
-          <div className="overflow-x-auto rounded-xl border border-ink-200 dark:border-ink-700">
-            <table className="w-full min-w-[620px] text-sm">
-              <thead className="bg-ink-50/70 text-left text-[11px] uppercase tracking-wide text-ink-400 dark:bg-ink-800/40">
-                <tr>
-                  <th className="w-28 px-3 py-2 font-medium">Data</th>
-                  <th className="w-28 px-3 py-2 font-medium">Tipo</th>
-                  <th className="px-3 py-2 font-medium">Lançamento</th>
-                  <th className="w-36 px-3 py-2 text-right font-medium">Valor</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-ink-100 dark:divide-ink-800">
-                {lancamentos.map((l) => (
-                  <tr key={`${l.tipo}-${l.id}`} className="hover:bg-ink-50/50 dark:hover:bg-ink-800/20">
-                    <td className="px-3 py-2 tabular-nums text-ink-600 dark:text-ink-300">
-                      {dataBr(l.data)}
-                    </td>
-                    <td className="px-3 py-2">
-                      <Badge tone={l.tipo === 'RECEITA' ? 'success' : 'neutral'}>
-                        {l.tipo === 'RECEITA' ? 'Receita' : 'Pagamento'}
-                      </Badge>
-                    </td>
-                    <td className="max-w-0 px-3 py-2">
-                      <span
-                        className="block truncate text-ink-700 dark:text-ink-200"
-                        title={l.descricao}
-                      >
-                        {l.descricao}
-                      </span>
-                    </td>
-                    <td
-                      className={`px-3 py-2 text-right tabular-nums ${
-                        l.tipo === 'RECEITA'
-                          ? 'text-emerald-600 dark:text-emerald-400'
-                          : 'text-ink-700 dark:text-ink-200'
-                      }`}
-                    >
-                      {formatarMoeda(Math.abs(l.valor))}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
           </div>
-          )}
-
-          {/* Não há ação nesta tabela, e é deliberado: conciliar exige os dois
-              lados. Marcar aqui seria dizer que o banco confirmou algo que o
-              extrato não mostra — exatamente a afirmação que a conciliação
-              existe para não deixar ninguém fazer. */}
-          {lancamentos.length > 0 && (
-            <p className="mt-2 text-xs text-ink-400">
-              Estes lançamentos ainda não foram encontrados no extrato. Importe o OFX do período: os
-              que casarem aparecem acima com a sugestão de par. O que sobrar aqui depois disso é
-              pagamento que não saiu, repasse que não caiu, ou lançamento com valor ou data errados.
-            </p>
-          )}
         </div>
       )}
 
       <div className="mt-4 space-y-1 text-xs text-ink-400">
         <p>
-          <strong>Reimportar é seguro.</strong> Cada transação tem o identificador do banco, e o
-          sistema ignora as que já entraram — inclusive quando o período do novo extrato se sobrepõe
-          ao anterior.
+          <strong>Par de muitos para muitos.</strong> Marque quantas linhas precisar de cada lado — a TED que paga duas
+          notas, a folha paga em vários PIX. O par só se confirma com as somas iguais no centavo, e{' '}
+          <strong>Desfazer</strong> desfaz o par inteiro.
         </p>
         <p>
-          <strong>Sem correspondência</strong> quer dizer uma de duas coisas: o lançamento não
-          existe no sistema — e aí falta lançá-lo —, ou há mais de um candidato idêntico e a
-          sugestão se cala. Numa conciliação, errar em silêncio é pior que não sugerir.
+          <strong>Sugestão</strong> é só sugestão: marcar a linha do extrato marca junto o lançamento sugerido, e
+          &quot;Conciliar todas as sugeridas&quot; confirma de uma vez as que estão na tela. Sem sugestão quer dizer que
+          o lançamento não existe — falta lançá-lo — ou que há mais de um idêntico.
         </p>
         <p>
-          <strong>Ignorar</strong> é para o que não tem par e não deve ter: tarifa, rendimento de
-          aplicação, transferência entre contas próprias. Sem isso elas voltariam a pedir atenção a
-          cada importação.
+          <strong>Ignorar</strong> é para o que não tem par e não deve ter: tarifa, rendimento de aplicação,
+          transferência entre contas próprias. <strong>Reimportar é seguro:</strong> o sistema reconhece as transações
+          que já entraram.
         </p>
       </div>
     </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+function Kpi({ rotulo, valor, legenda, tom }: { rotulo: string; valor: string; legenda: string; tom?: 'ok' | 'atencao' }) {
+  return (
+    <div
+      className={cn(
+        'rounded-xl border bg-white px-4 py-3 dark:bg-ink-900',
+        tom === 'ok'
+          ? 'border-emerald-300 dark:border-emerald-500/40'
+          : tom === 'atencao'
+            ? 'border-amber-300 dark:border-amber-500/40'
+            : 'border-ink-200 dark:border-ink-700',
+      )}
+    >
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-400">{rotulo}</p>
+      <p
+        className={cn(
+          'mt-0.5 text-lg font-semibold tabular-nums',
+          tom === 'ok' ? 'text-emerald-700 dark:text-emerald-300' : tom === 'atencao' ? 'text-amber-700 dark:text-amber-300' : 'text-ink-800 dark:text-ink-100',
+        )}
+      >
+        {valor}
+      </p>
+      <p className="text-xs text-ink-400">{legenda}</p>
+    </div>
+  );
+}
+
+function Soma({ rotulo, valor, legenda, tom }: { rotulo: string; valor: string; legenda: string; tom?: 'ok' | 'erro' }) {
+  return (
+    <div
+      className={cn(
+        'rounded-lg border px-3 py-2',
+        tom === 'ok'
+          ? 'border-emerald-400 bg-emerald-50 dark:bg-emerald-500/10'
+          : tom === 'erro'
+            ? 'border-red-300 bg-red-50 dark:bg-red-500/10'
+            : 'border-ink-200 bg-ink-50/60 dark:border-ink-700 dark:bg-ink-800/40',
+      )}
+    >
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-400">{rotulo}</p>
+      <p
+        className={cn(
+          'text-right text-base font-semibold tabular-nums',
+          tom === 'ok' ? 'text-emerald-700 dark:text-emerald-300' : tom === 'erro' ? 'text-red-700 dark:text-red-300' : 'text-ink-800 dark:text-ink-100',
+        )}
+      >
+        {valor}
+      </p>
+      <p className="text-xs text-ink-400">{legenda}</p>
+    </div>
+  );
+}
+
+const ROTULO_FILTRO: Record<FiltroLado, string> = {
+  pendentes: 'A conciliar',
+  conciliados: 'Conciliados',
+  ignorados: 'Ignorados',
+  todos: 'Todos',
+};
+
+function Coluna(props: {
+  titulo: string;
+  subtitulo: string;
+  filtro: FiltroLado;
+  filtros: FiltroLado[];
+  onFiltro: (f: FiltroLado) => void;
+  busca: string;
+  onBusca: (v: string) => void;
+  contagem: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-ink-200 bg-white dark:border-ink-700 dark:bg-ink-900">
+      <header className="border-b border-ink-100 px-4 py-3 dark:border-ink-800">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-sm font-semibold text-ink-800 dark:text-ink-100">{props.titulo}</h2>
+          <span className="text-xs text-ink-400">{props.contagem}</span>
+        </div>
+        <p className="text-xs text-ink-400">{props.subtitulo}</p>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <label className="relative min-w-[10rem] flex-1">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-400" />
+            <input
+              type="search"
+              value={props.busca}
+              onChange={(e) => props.onBusca(e.target.value)}
+              placeholder="Buscar por descrição ou valor"
+              aria-label={`Buscar em ${props.titulo}`}
+              className="focus-ring w-full rounded-lg border border-ink-200 bg-white py-1.5 pl-8 pr-2 text-sm dark:border-ink-700 dark:bg-ink-900"
+            />
+          </label>
+          <div className="flex rounded-lg border border-ink-200 p-0.5 dark:border-ink-700" role="group">
+            {props.filtros.map((f) => (
+              <button
+                key={f}
+                type="button"
+                aria-pressed={props.filtro === f}
+                onClick={() => props.onFiltro(f)}
+                className={cn(
+                  'focus-ring rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                  props.filtro === f ? 'bg-brand-500 text-white' : 'text-ink-600 hover:bg-ink-100 dark:text-ink-300 dark:hover:bg-ink-800',
+                )}
+              >
+                {ROTULO_FILTRO[f]}
+              </button>
+            ))}
+          </div>
+        </div>
+      </header>
+      <div className="max-h-[56vh] overflow-y-auto">{props.children}</div>
+    </section>
+  );
+}
+
+function Vazio({ children }: { children: React.ReactNode }) {
+  return <div className="px-4 py-10 text-center text-sm text-ink-400">{children}</div>;
+}
+
+function Linha(props: {
+  selecionada: boolean;
+  grupo: { id: string; numero: number } | null;
+  sugerida?: boolean;
+  ignorada?: boolean;
+  habilitada: boolean;
+  onAlternar: () => void;
+  data: string;
+  titulo: string;
+  sub?: string;
+  subTom?: 'sugestao';
+  valor: number;
+  onDesfazer?: () => void;
+  onIgnorar?: () => void;
+  rotuloIgnorar?: string;
+  ocupado: boolean;
+}) {
+  const { grupo } = props;
+  return (
+    <div
+      className={cn(
+        'grid grid-cols-[1.25rem_4.5rem_minmax(0,1fr)_auto] items-center gap-2 border-b border-l-4 border-ink-100 border-l-transparent px-3 py-2 text-sm last:border-b-0 dark:border-ink-800',
+        grupo && corPar(grupo.numero),
+        props.selecionada && 'bg-brand-50 outline outline-1 outline-brand-400 dark:bg-brand-500/15',
+        props.sugerida && !props.selecionada && 'bg-amber-50/60 dark:bg-amber-500/5',
+        props.ignorada && 'opacity-60',
+        props.habilitada && 'cursor-pointer hover:bg-ink-50 dark:hover:bg-ink-800/40',
+      )}
+      onClick={props.habilitada ? props.onAlternar : undefined}
+    >
+      <input
+        type="checkbox"
+        checked={props.selecionada}
+        disabled={!props.habilitada}
+        onChange={props.onAlternar}
+        onClick={(e) => e.stopPropagation()}
+        aria-label={`Selecionar ${props.titulo}`}
+        className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500 disabled:opacity-30"
+      />
+      <span className="text-xs tabular-nums text-ink-500 dark:text-ink-400">{dataBr(props.data)}</span>
+      <span className="min-w-0">
+        <span className="block truncate text-ink-800 dark:text-ink-100" title={props.titulo}>
+          {props.titulo}
+        </span>
+        <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs">
+          {grupo && (
+            <span className={cn('rounded px-1.5 py-0.5 font-semibold', seloPar(grupo.numero))}>P{grupo.numero}</span>
+          )}
+          {props.sub && (
+            <span
+              className={cn('truncate', props.subTom === 'sugestao' ? 'text-amber-700 dark:text-amber-300' : 'text-ink-400')}
+              title={props.sub}
+            >
+              {props.sub}
+            </span>
+          )}
+          {props.onDesfazer && (
+            <button
+              type="button"
+              disabled={props.ocupado}
+              onClick={(e) => {
+                e.stopPropagation();
+                props.onDesfazer!();
+              }}
+              className="inline-flex items-center gap-0.5 text-ink-500 hover:text-ink-800 hover:underline dark:text-ink-400 dark:hover:text-ink-100"
+            >
+              <RotateCcw className="h-3 w-3" /> Desfazer
+            </button>
+          )}
+          {props.onIgnorar && (
+            <button
+              type="button"
+              disabled={props.ocupado}
+              onClick={(e) => {
+                e.stopPropagation();
+                props.onIgnorar!();
+              }}
+              title="Tarifa, rendimento, transferência entre contas próprias"
+              className="inline-flex items-center gap-0.5 text-ink-500 hover:text-ink-800 hover:underline dark:text-ink-400 dark:hover:text-ink-100"
+            >
+              <Ban className="h-3 w-3" /> {props.rotuloIgnorar}
+            </button>
+          )}
+        </span>
+      </span>
+      <span
+        className={cn(
+          'whitespace-nowrap text-right font-semibold tabular-nums',
+          props.valor < 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400',
+        )}
+      >
+        {formatarMoeda(props.valor)}
+      </span>
+    </div>
   );
 }
