@@ -1,4 +1,5 @@
 import type { TipoLancamentoExtrato } from '@/infrastructure/parsers/parseOfx';
+import type { TipoLancamentoGrupo } from '@/core/conciliacao/grupo';
 
 /** Uma linha do extrato, como a tela a recebe. */
 export interface LinhaExtrato {
@@ -22,7 +23,13 @@ export interface LinhaExtrato {
    * Calculado na consulta, nunca gravado: os lançamentos mudam, e uma sugestão
    * guardada apontaria para um pagamento que já foi corrigido ou excluído.
    */
-  sugestao: { id: string; tipo: 'PAGAMENTO' | 'RECEITA'; descricao: string; valor: number; data: string } | null;
+  sugestao: { id: string; tipo: TipoLancamentoGrupo; descricao: string; valor: number; data: string } | null;
+  /**
+   * O histórico parece aplicação ou resgate automático ("BB RENDE FÁCIL").
+   * Só destaca a linha e oferece o atalho "Lançar como transferência" — nada
+   * é lançado sozinho.
+   */
+  pareceTransferencia: boolean;
 }
 
 export interface ResultadoImportacaoOfx {
@@ -53,13 +60,30 @@ export interface CriarGrupoDTO {
   extratoIds?: string[];
   pagamentoIds?: string[];
   receitaIds?: string[];
+  /** O lado de saída de transferências (débito no extrato da conta de origem). */
+  transferenciaSaidaIds?: string[];
+  /** O lado de entrada (crédito no extrato da conta de destino). */
+  transferenciaEntradaIds?: string[];
   observacao?: string | null;
+}
+
+/**
+ * "Lançar como transferência": cria a transferência a partir das linhas do
+ * extrato e já concilia cada uma com ela. Débito sai da conta do extrato para
+ * a contrapartida; crédito faz o caminho inverso.
+ */
+export interface LancarTransferenciasDTO {
+  extratoIds?: string[];
+  /** A outra ponta: a aplicação, quando o extrato é da corrente. */
+  contrapartidaContaId?: string;
+  /** A conta do extrato, quando os dígitos sozinhos não a identificam. */
+  contaExtratoId?: string;
 }
 
 /** Um lançamento do sistema na coluna da esquerda, conciliado ou não. */
 export interface LancamentoConciliacao {
   id: string;
-  tipo: 'PAGAMENTO' | 'RECEITA';
+  tipo: TipoLancamentoGrupo;
   descricao: string;
   /** Sempre positivo; o tipo dá o sentido. */
   valor: number;

@@ -121,6 +121,11 @@ export const navigation: NavNode[] = [
           { label: 'Receitas', to: '/execucao/financeiro/receitas', recurso: 'EXECUCAO_RECEITAS' },
           { label: 'Despesas', to: '/execucao/financeiro/despesas', recurso: 'EXECUCAO_DESPESAS' },
           { label: 'Pagamentos', to: '/execucao/financeiro/pagamentos', recurso: 'EXECUCAO_PAGAMENTOS' },
+          {
+            label: 'Transferências entre Contas',
+            to: '/execucao/financeiro/transferencias',
+            recurso: 'EXECUCAO_TRANSFERENCIAS',
+          },
           { label: 'Guias de Recolhimento', to: '/execucao/financeiro/guias', recurso: 'EXECUCAO_GUIAS' },
           { label: 'Conciliação Bancária', to: '/execucao/financeiro/conciliacao', recurso: 'EXECUCAO_CONCILIACAO' },
         ],

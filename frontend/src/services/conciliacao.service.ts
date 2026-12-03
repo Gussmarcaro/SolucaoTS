@@ -57,10 +57,30 @@ export const conciliacaoApi = {
 
   /** Par N:N: várias linhas do extrato contra vários lançamentos, somas iguais. */
   criarGrupo: async (
-    payload: { extratoIds: string[]; pagamentoIds: string[]; receitaIds: string[]; observacao?: string },
+    payload: {
+      extratoIds: string[];
+      pagamentoIds: string[];
+      receitaIds: string[];
+      transferenciaSaidaIds?: string[];
+      transferenciaEntradaIds?: string[];
+      observacao?: string;
+    },
     params: Filtros,
   ): Promise<{ id: string; numero: number }> => {
     const { data } = await http.post<{ id: string; numero: number }>('/conciliacao/grupos', payload, { params });
+    return data;
+  },
+
+  /**
+   * "Lançar como transferência": a linha do extrato vira a transferência e já
+   * sai conciliada. Débito vai da conta do extrato para a contrapartida
+   * (aplicação); crédito faz o caminho inverso (resgate).
+   */
+  lancarTransferencias: async (
+    payload: { extratoIds: string[]; contrapartidaContaId: string; contaExtratoId?: string },
+    params: Filtros,
+  ): Promise<{ lancadas: number; numeros: number[] }> => {
+    const { data } = await http.post<{ lancadas: number; numeros: number[] }>('/conciliacao/transferencias', payload, { params });
     return data;
   },
 

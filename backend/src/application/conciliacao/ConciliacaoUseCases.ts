@@ -1,17 +1,20 @@
-import type { IConciliacaoRepository } from './IConciliacaoRepository';
+import type { IConciliacaoRepository, TransferenciaDoExtrato } from './IConciliacaoRepository';
 import type {
   ConciliarDTO,
   ContaDoExtrato,
   CriarGrupoDTO,
+  LancarTransferenciasDTO,
   LancamentoConciliacao,
   LancamentoPendente,
   LinhaExtrato,
   ResultadoImportacaoOfx,
 } from './dtos';
-import { motivoRecusa } from '@/core/conciliacao/grupo';
+import { motivoRecusa, type TipoLancamentoGrupo } from '@/core/conciliacao/grupo';
 import { parseOfx } from '@/infrastructure/parsers/parseOfx';
 import { sugerirConciliacao, JANELA_DIAS } from '@/core/conciliacao/sugerir';
-import { ehDoAjuste } from '@/core/conciliacao/contas';
+import { ehDoAjuste, mesmaConta } from '@/core/conciliacao/contas';
+import { contaDaLinha, errosDaTransferencia } from '@/core/transferencia/transferencia';
+import { parseDataISO } from '@/shared/datas';
 import { BusinessError, NotFoundError } from '@/shared/errors';
 
 /** Desloca uma data ISO em dias — a folga da janela de sugestão. */
@@ -131,15 +134,35 @@ export class ConciliacaoUseCases {
     const de = deslocar(datas[0], -JANELA_DIAS);
     const ate = deslocar(datas[datas.length - 1], JANELA_DIAS);
 
-    const [pagamentos, receitas] = await Promise.all([
+    const [pagamentos, receitas, transf] = await Promise.all([
       this.repo.candidatosPagamento(de, ate, filtros.ajusteId, conta),
       this.repo.candidatosReceita(de, ate, filtros.ajusteId, conta),
+      this.repo.candidatosTransferencia(de, ate, filtros.ajusteId, conta ? filtros.contaBancariaId : undefined),
     ]);
 
     const descricoes = await this.repo.descreverLancamentos({
       pagamentos: pagamentos.map((p) => p.id),
       receitas: receitas.map((r) => r.id),
     });
+
+    /*
+     * A transferência também é candidata: o débito do "BB Rende Fácil" casa
+     * com a saída de uma aplicação lançada na aba de Transferências. O tipo
+     * vai junto de cada candidato, porque o mesmo id de transferência pode
+     * estar dos dois lados e o par precisa saber qual.
+     */
+    type Tipado = { id: string; valor: number; data: string; tipo: TipoLancamentoGrupo; descricao: string };
+    const comTipo = (lista: { id: string; valor: number; data: string }[], tipo: TipoLancamentoGrupo): Tipado[] =>
+      lista.map((c) => ({ ...c, tipo, descricao: descricoes.get(c.id)?.descricao ?? '' }));
+    const debitos: Tipado[] = [
+      ...comTipo(pagamentos, 'PAGAMENTO'),
+      ...transf.saidas.map((c) => ({ ...c, tipo: 'TRANSF_SAIDA' as const })),
+    ];
+    const creditos: Tipado[] = [
+      ...comTipo(receitas, 'RECEITA'),
+      ...transf.entradas.map((c) => ({ ...c, tipo: 'TRANSF_ENTRADA' as const })),
+    ];
+    const chave = (c: Tipado) => `${c.tipo}:${c.id}`;
 
     /*
      * Um candidato só pode ser sugerido uma vez.
@@ -154,21 +177,18 @@ export class ConciliacaoUseCases {
     return linhas.map((l) => {
       if (l.grupo || l.ignorado) return l;
 
-      // Débito casa com pagamento; crédito, com receita. O dinheiro tem direção.
-      const universo = (l.tipo === 'DEBITO' ? pagamentos : receitas).filter(
-        (c) => !usados.has(c.id),
-      );
-      const achado = sugerirConciliacao({ valor: l.valor, data: l.data }, universo);
+      // Débito casa com o que sai; crédito, com o que entra. O dinheiro tem direção.
+      const universo = (l.tipo === 'DEBITO' ? debitos : creditos).filter((c) => !usados.has(chave(c)));
+      const achado = sugerirConciliacao({ valor: l.valor, data: l.data }, universo) as Tipado | null;
       if (!achado) return l;
 
-      usados.add(achado.id);
-      const d = descricoes.get(achado.id);
+      usados.add(chave(achado));
       return {
         ...l,
         sugestao: {
           id: achado.id,
-          tipo: l.tipo === 'DEBITO' ? ('PAGAMENTO' as const) : ('RECEITA' as const),
-          descricao: d?.descricao ?? '',
+          tipo: achado.tipo,
+          descricao: achado.descricao,
           valor: achado.valor,
           data: achado.data,
         },
@@ -261,7 +281,7 @@ export class ConciliacaoUseCases {
       de ||= datas.length ? deslocar(datas[0], -JANELA_DIAS) : `${exercicio}-01-01`;
       ate ||= datas.length ? deslocar(datas[datas.length - 1], JANELA_DIAS) : `${exercicio}-12-31`;
     }
-    return this.repo.lancamentos(de, ate, filtros.ajusteId, conta);
+    return this.repo.lancamentos(de, ate, filtros.ajusteId, conta, conta ? filtros.contaBancariaId : undefined);
   }
 
   /** As linhas do extrato no recorte da tela, sem calcular sugestão. */
@@ -290,14 +310,35 @@ export class ConciliacaoUseCases {
     const extratoIds = limpar(dados.extratoIds);
     const pagamentoIds = limpar(dados.pagamentoIds);
     const receitaIds = limpar(dados.receitaIds);
+    const transferenciaSaidaIds = limpar(dados.transferenciaSaidaIds);
+    const transferenciaEntradaIds = limpar(dados.transferenciaEntradaIds);
 
     const [linhas, lancs] = await Promise.all([
       this.repo.buscarPorIds(extratoIds),
-      this.repo.lancamentosPorIds({ pagamentos: pagamentoIds, receitas: receitaIds }),
+      this.repo.lancamentosPorIds({
+        pagamentos: pagamentoIds,
+        receitas: receitaIds,
+        transferenciasSaida: transferenciaSaidaIds,
+        transferenciasEntrada: transferenciaEntradaIds,
+      }),
     ]);
     if (linhas.length !== extratoIds.length) throw new NotFoundError('Linha do extrato não encontrada.');
-    if (lancs.length !== pagamentoIds.length + receitaIds.length)
+    if (lancs.length !== pagamentoIds.length + receitaIds.length + transferenciaSaidaIds.length + transferenciaEntradaIds.length)
       throw new NotFoundError('Lançamento do sistema não encontrado.');
+
+    /*
+     * O lado da transferência só se confirma no extrato da **sua** conta: a
+     * saída no da origem, a entrada no do destino. O sinal já impede casar um
+     * débito com uma entrada; isto impede casar o débito de uma conta com a
+     * saída de outra, que somaria igual e conciliaria o extrato errado.
+     */
+    for (const l of lancs)
+      if (l.conta && linhas.some((x) => !mesmaConta(x, l.conta!)))
+        throw new BusinessError(
+          l.tipo === 'TRANSF_SAIDA'
+            ? 'A saída da transferência só se concilia com o extrato da conta de origem.'
+            : 'A entrada da transferência só se concilia com o extrato da conta de destino.',
+        );
 
     if (ajusteId) {
       if (lancs.some((l) => l.ajusteId !== ajusteId))
@@ -317,8 +358,77 @@ export class ConciliacaoUseCases {
       extratoIds,
       pagamentoIds,
       receitaIds,
+      transferenciaSaidaIds,
+      transferenciaEntradaIds,
       observacao: dados.observacao?.trim() || null,
     });
+  }
+
+  /**
+   * "Lançar como transferência": a linha do extrato vira a transferência e já
+   * sai conciliada com ela.
+   *
+   * É o caminho do "BB Rende Fácil": dezenas de débitos e créditos por mês, um
+   * de cada lado da mesma conta, que ninguém vai redigitar numa outra tela. A
+   * pessoa marca as linhas, escolhe a outra ponta (a aplicação) e confirma.
+   *
+   * - **Débito** sai da conta do extrato para a contrapartida (aplicação);
+   * - **crédito** faz o caminho inverso (resgate).
+   *
+   * As mesmas regras da aba de Transferências valem aqui (`errosDaTransferencia`):
+   * as duas contas da parceria, a mesma fonte, valor positivo. A conta do
+   * extrato é deduzida dos dígitos (`contaDaLinha`) — corrente e aplicação têm o
+   * mesmo número, e a conta do filtro da tela ou o tipo corrente desempatam.
+   */
+  async lancarTransferencias(dto: LancarTransferenciasDTO, ajusteId?: string): Promise<{ lancadas: number; numeros: number[] }> {
+    if (!ajusteId) throw new BusinessError('Escolha a parceria: a transferência é entre contas de um ajuste.');
+    const extratoIds = [...new Set((dto.extratoIds ?? []).map(String).filter(Boolean))];
+    if (!extratoIds.length) throw new BusinessError('Escolha ao menos uma linha do extrato.');
+
+    const [linhas, contas] = await Promise.all([
+      this.repo.buscarPorIds(extratoIds),
+      this.repo.contasCadastroDoAjuste(ajusteId),
+    ]);
+    if (linhas.length !== extratoIds.length) throw new NotFoundError('Linha do extrato não encontrada.');
+    if (!contas.length)
+      throw new BusinessError(
+        'Esta parceria não declara contas do cadastro. Declare a conta corrente e a de aplicação em Ajuste → Fontes de Recursos e Contas.',
+      );
+
+    const contrapartida = contas.find((c) => c.id === dto.contrapartidaContaId) ?? null;
+    if (!contrapartida) throw new BusinessError('Escolha a outra conta da transferência (a aplicação, quando o extrato é da corrente).');
+
+    const itens: TransferenciaDoExtrato[] = [];
+    for (const l of linhas) {
+      if (l.grupo) throw new BusinessError(`A linha "${l.descricao}" já está conciliada (P${l.grupo.numero}).`);
+      if (l.ignorado) throw new BusinessError(`A linha "${l.descricao}" está ignorada. Reabra-a antes.`);
+
+      const doExtrato = contaDaLinha(l, contas, dto.contaExtratoId);
+      if (!doExtrato)
+        throw new BusinessError(
+          'Não consegui identificar de qual conta do cadastro é este extrato. Escolha a conta no filtro "Conta bancária" e tente de novo.',
+        );
+
+      const saida = l.valor < 0;
+      const origem = saida ? doExtrato : contrapartida;
+      const destino = saida ? contrapartida : doExtrato;
+      const erros = errosDaTransferencia({ data: l.data, valor: Math.abs(l.valor), origem, destino }, contas);
+      if (erros.length) throw new BusinessError(erros.join(' '));
+
+      itens.push({
+        extratoId: l.id,
+        ajusteId,
+        origemContaId: origem.id,
+        destinoContaId: destino.id,
+        data: parseDataISO(l.data),
+        valor: Math.round(Math.abs(l.valor) * 100) / 100,
+        descricao: l.descricao,
+        lado: saida ? 'SAIDA' : 'ENTRADA',
+      });
+    }
+
+    const { numeros } = await this.repo.lancarTransferencias(itens);
+    return { lancadas: numeros.length, numeros };
   }
 
   /** Desfaz o par inteiro: as linhas e os lançamentos voltam a pendentes. */
@@ -345,12 +455,14 @@ export class ConciliacaoUseCases {
     const recusadas: string[] = [];
     for (const l of linhas) {
       try {
-        await this.criarGrupo(
-          l.sugestao!.tipo === 'PAGAMENTO'
-            ? { extratoIds: [l.id], pagamentoIds: [l.sugestao!.id] }
-            : { extratoIds: [l.id], receitaIds: [l.sugestao!.id] },
-          filtros.ajusteId,
-        );
+        const id = [l.sugestao!.id];
+        const campo = {
+          PAGAMENTO: 'pagamentoIds',
+          RECEITA: 'receitaIds',
+          TRANSF_SAIDA: 'transferenciaSaidaIds',
+          TRANSF_ENTRADA: 'transferenciaEntradaIds',
+        }[l.sugestao!.tipo];
+        await this.criarGrupo({ extratoIds: [l.id], [campo]: id }, filtros.ajusteId);
         conciliadas++;
       } catch (e) {
         recusadas.push(`${l.descricao}: ${e instanceof Error ? e.message : String(e)}`);

@@ -7,7 +7,10 @@
  *
  * - a TED que paga duas notas (1 linha do extrato × 2 pagamentos);
  * - a folha lançada como um pagamento e paga em vários PIX (n × 1);
- * - a transferência que soma três receitas (1 × 3).
+ * - a transferência que soma três receitas (1 × 3);
+ * - a aplicação automática (BB Rende Fácil), que não é pagamento nem receita:
+ *   é uma transferência entre contas da parceria, e cada lado dela se concilia
+ *   no extrato da sua conta — a saída na origem, a entrada no destino.
  *
  * **A regra é a soma, no centavo.** O extrato tem sinal (crédito positivo,
  * débito negativo); do lado do sistema, a receita entra positiva e o pagamento
@@ -28,9 +31,19 @@ export interface ItemExtrato {
   ignorado: boolean;
 }
 
+/**
+ * O lado do sistema. A transferência entra por um dos dois lados: `TRANSF_SAIDA`
+ * no extrato da conta de origem (débito), `TRANSF_ENTRADA` no de destino.
+ */
+export type TipoLancamentoGrupo = 'PAGAMENTO' | 'RECEITA' | 'TRANSF_SAIDA' | 'TRANSF_ENTRADA';
+
+/** O que entra na conta soma; o que sai subtrai. */
+export const sinalDoTipo = (tipo: TipoLancamentoGrupo): 1 | -1 =>
+  tipo === 'RECEITA' || tipo === 'TRANSF_ENTRADA' ? 1 : -1;
+
 export interface ItemLancamento {
   id: string;
-  tipo: 'PAGAMENTO' | 'RECEITA';
+  tipo: TipoLancamentoGrupo;
   /** Sempre positivo, como gravado; o tipo dá o sentido. */
   valor: number;
   conciliado: boolean;
@@ -44,9 +57,9 @@ export function somaExtrato(itens: Pick<ItemExtrato, 'valor'>[]): number {
   return itens.reduce((s, i) => s + centavos(i.valor), 0);
 }
 
-/** Soma do sistema, em centavos: receita soma, pagamento subtrai. */
+/** Soma do sistema, em centavos: entrada (receita, transferência recebida) soma; saída subtrai. */
 export function somaLancamentos(itens: Pick<ItemLancamento, 'tipo' | 'valor'>[]): number {
-  return itens.reduce((s, i) => s + (i.tipo === 'RECEITA' ? 1 : -1) * centavos(Math.abs(i.valor)), 0);
+  return itens.reduce((s, i) => s + sinalDoTipo(i.tipo) * centavos(Math.abs(i.valor)), 0);
 }
 
 /**
@@ -64,6 +77,12 @@ export function motivoRecusa(extratos: ItemExtrato[], lancamentos: ItemLancament
   const idsLanc = new Set(lancamentos.map((l) => `${l.tipo}:${l.id}`));
   if (idsExtrato.size !== extratos.length || idsLanc.size !== lancamentos.length)
     return 'A mesma linha foi escolhida duas vezes.';
+
+  // Os dois lados da mesma transferência no mesmo par somam zero e não provam
+  // nada: cada lado se confirma no extrato da sua própria conta.
+  const transf = lancamentos.filter((l) => l.tipo === 'TRANSF_SAIDA' || l.tipo === 'TRANSF_ENTRADA').map((l) => l.id);
+  if (new Set(transf).size !== transf.length)
+    return 'A mesma transferência entrou pelos dois lados. Concilie a saída no extrato da conta de origem e a entrada no da conta de destino.';
 
   if (extratos.some((e) => e.ignorado))
     return 'Há linha do extrato marcada como ignorada. Desfaça o "Ignorar" antes de conciliá-la.';

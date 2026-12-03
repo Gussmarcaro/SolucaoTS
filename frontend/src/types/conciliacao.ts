@@ -1,5 +1,22 @@
 export type TipoLancamentoExtrato = 'CREDITO' | 'DEBITO';
 
+/**
+ * O lado do sistema num par. A transferência entre contas entra por um dos dois
+ * lados: a saída no extrato da conta de origem, a entrada no da de destino.
+ */
+export type TipoLancamentoGrupo = 'PAGAMENTO' | 'RECEITA' | 'TRANSF_SAIDA' | 'TRANSF_ENTRADA';
+
+/** O que entra na conta soma; o que sai subtrai. Espelho do core. */
+export const sinalDoTipo = (tipo: TipoLancamentoGrupo): 1 | -1 =>
+  tipo === 'RECEITA' || tipo === 'TRANSF_ENTRADA' ? 1 : -1;
+
+export const ROTULO_TIPO_LANCAMENTO: Record<TipoLancamentoGrupo, string> = {
+  PAGAMENTO: 'Pagamento',
+  RECEITA: 'Receita',
+  TRANSF_SAIDA: 'Transferência (saída)',
+  TRANSF_ENTRADA: 'Transferência (entrada)',
+};
+
 /** Uma linha do extrato bancário, com a sugestão de par quando há uma só. */
 export interface LinhaExtrato {
   id: string;
@@ -19,11 +36,13 @@ export interface LinhaExtrato {
   /** Calculada na consulta, nunca gravada — ver o caso de uso. */
   sugestao: {
     id: string;
-    tipo: 'PAGAMENTO' | 'RECEITA';
+    tipo: TipoLancamentoGrupo;
     descricao: string;
     valor: number;
     data: string;
   } | null;
+  /** O histórico parece aplicação/resgate automático ("BB RENDE FÁCIL"). Só destaca. */
+  pareceTransferencia: boolean;
 }
 
 export interface ResultadoImportacaoOfx {
@@ -55,7 +74,7 @@ export interface ConciliarPayload {
 /** Um lançamento do sistema na coluna da esquerda, conciliado ou não. */
 export interface LancamentoConciliacao {
   id: string;
-  tipo: 'PAGAMENTO' | 'RECEITA';
+  tipo: TipoLancamentoGrupo;
   descricao: string;
   /** Sempre positivo; o tipo dá o sentido. */
   valor: number;
@@ -98,6 +117,6 @@ export const centavos = (v: number): number => Math.round(v * 100);
 export const somaExtrato = (linhas: Pick<LinhaExtrato, 'valor'>[]): number =>
   linhas.reduce((s, l) => s + centavos(l.valor), 0);
 
-/** Sistema em centavos: receita soma, pagamento subtrai. */
+/** Sistema em centavos: entrada (receita, transferência recebida) soma; saída subtrai. */
 export const somaLancamentos = (itens: Pick<LancamentoConciliacao, 'tipo' | 'valor'>[]): number =>
-  itens.reduce((s, i) => s + (i.tipo === 'RECEITA' ? 1 : -1) * centavos(Math.abs(i.valor)), 0);
+  itens.reduce((s, i) => s + sinalDoTipo(i.tipo) * centavos(Math.abs(i.valor)), 0);

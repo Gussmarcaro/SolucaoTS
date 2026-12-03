@@ -127,6 +127,14 @@ function main(): void {
   mkdirSync(DESTINO, { recursive: true });
   console.log('Gerando a base de conhecimento do assistente…\n');
 
+  // Mudou só o menu? `-- --so-navegacao` regera só o mapa de telas, sem
+  // precisar do `pdftotext` nem dos PDFs — que é o caso comum, e o que o
+  // `verificar:assistente` cobra depois de mexer em `navigation.ts`.
+  if (process.argv.includes('--so-navegacao')) {
+    gerarMapaNavegacao();
+    return;
+  }
+
   for (const [pdf, nome] of MANUAIS) {
     const saida = join(DESTINO, `${nome}.txt`);
     // `-layout` preserva as colunas das tabelas do manual, que perdem o sentido

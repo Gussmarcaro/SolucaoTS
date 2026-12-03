@@ -345,7 +345,7 @@ A base é gerada por `npm run assistente:base` e **versionada** em `backend/src/
 - O corpus inteiro vai no prompt a cada pergunta, sem busca por trechos: a regra que responde costuma estar numa tabela que não repete as palavras da pergunta, e o que o modelo não recebe ele não cita — supõe. Com o manual todo à vista, "não encontrei na documentação" passa a ser verdade verificável.
 - O corpus entra com `cache_control` (TTL 1h) antes de qualquer conteúdo volátil — a partir da 2ª pergunta custa ~1/20 no Opus 5.5. Não coloque data, usuário ou id de requisição antes dele: invalida o cache inteiro.
 - Modelo `claude-opus-5-5` com `effort: low` explícito — a tarefa é localizar e reproduzir, não raciocinar longamente. No 5.5 o pensamento não se desliga (o esforço é o controle, e o padrão é `medium`), o teto de tokens inclui o pensamento (16 mil) e recusa por engano dos classificadores cai no modelo reserva (`fallbacks: 'default'`, beta `server-side-fallback-2026-07-01`).
-- **`npm run verificar:assistente`** confere que a base está completa e que o mapa de navegação bate com o menu real (nos dois sentidos). Rode depois de mexer em `navigation.ts` — menu alterado sem regerar a base faz o assistente ensinar tela que não existe.
+- **`npm run verificar:assistente`** confere que a base está completa e que o mapa de navegação bate com o menu real (nos dois sentidos). Rode depois de mexer em `navigation.ts` — menu alterado sem regerar a base faz o assistente ensinar tela que não existe. `npm run assistente:base -- --so-navegacao` regera só o mapa de telas, sem precisar do `pdftotext` nem dos PDFs.
 - Sem `ANTHROPIC_API_KEY` o `status` responde `disponivel: false` e o ícone some da barra.
 
 ## Alertas do sino (prazos e pendências)
@@ -718,6 +718,21 @@ A correção tem duas metades, e as duas importam: a aba **só monta o formulár
 ## Conciliação — os dois lados
 
 **Desde 12/2026 o par é de muitos para muitos** (`ConciliacaoGrupo`, regra em `core/conciliacao/grupo.ts`). Um grupo junta uma ou mais linhas do extrato com um ou mais pagamentos/receitas — a TED que paga duas notas, a folha paga em vários PIX — e **só se grava com as somas iguais no centavo** (extrato com sinal = receitas − pagamentos). Não existe lançamento de "ajuste" para fechar diferença. A tela é de duas colunas (sistema × extrato) com painel de soma; a sugestão 1:1 continua, e "Conciliar todas as sugeridas" confirma as que estão na tela, com o servidor **recalculando** cada sugestão antes de gravar. `criarGrupo` reconfere tudo dentro da transação (`updateMany` só alcança o que ainda está livre) para o mesmo débito não cair em dois pares. Desfazer desfaz o par inteiro. A migração `20261203190000_conciliacao_grupos` copiou as conciliações 1:1 antigas para grupos antes de remover `pagamentoId`/`receitaId` do extrato. O texto abaixo descreve a tela anterior e vale para o raciocínio, não para os nomes.
+
+### Transferência entre contas (BB Rende Fácil)
+
+O Banco do Brasil aplica sozinho o saldo da corrente e resgata quando entra um débito: no extrato, dezenas de linhas "BB RENDE FÁCIL" por mês que não são pagamento nem receita. Ficavam pendentes para sempre, ou eram "ignoradas" — o que tirava da tela sem dizer para onde o dinheiro foi. `TransferenciaConta` (Execução → Financeiro → **Transferências entre Contas**, recurso `EXECUCAO_TRANSFERENCIAS`; regra em `core/transferencia/transferencia.ts`).
+
+- **Não é receita nem despesa e não vai ao Tribunal** — mas muda o saldo de cada conta, e a Disponibilidade é por conta **e tipo**. A sugestão de saldo contábil (`saldosSugeridos`) passou a agrupar por conta + tipo e a contar a transferência como saída numa e entrada na outra. Antes a corrente e a aplicação de mesmo número eram somadas numa linha só.
+- **O sentido (aplicação/resgate/entre contas) não é coluna**: sai do tipo das duas contas.
+- **Só entre contas do cadastro que a parceria declara, e da mesma fonte.** Dinheiro que sai da parceria é despesa ou devolução; fontes diferentes não se misturam (conta sem fonte não desempata contra). `contasCadastroDoAjuste` casa por id ou por dígitos **+ tipo** — corrente e aplicação têm o mesmo número.
+- **Dois pares possíveis** (`grupoOrigemId`, `grupoDestinoId`): a saída se concilia no extrato da origem, a entrada no do destino. No grupo entram como `TRANSF_SAIDA` (−) e `TRANSF_ENTRADA` (+); o mesmo id pelos dois lados no mesmo par é recusado, e o lado só casa com extrato da **sua** conta. Na coluna do sistema, com conta escolhida, o lado é filtrado **pelo id** da conta — por dígitos, saída e entrada apareceriam juntas no extrato da corrente.
+- **O caminho comum é o atalho da Conciliação**, não a aba: marcar as linhas (o botão "Marcar aplicações/resgates" seleciona as que `pareceTransferencia` reconhece), "Lançar como transferência", escolher a outra ponta. `POST /conciliacao/transferencias` cria as transferências **e** os pares numa transação só; débito sai da conta do extrato, crédito volta para ela. A conta do extrato é a do filtro, ou a deduzida dos dígitos (`contaDaLinha`, que prefere a corrente). Entra pelo recurso da Conciliação: cria só o que o banco já testemunhou.
+- **Conciliada não muda data, valor nem conta, e não se exclui** — desfaz-se o par antes. A descrição continua editável.
+- **Rendimento não é transferência**: é receita (aplicações financeiras, pode ser negativa) e se lança em Receitas. `pareceTransferencia` não reconhece "rendimento", de propósito.
+- Coberto por `tests/transferencia.test.ts` e `tests/conciliacaoGrupo.test.ts` (sem banco) e por `tests/transferenciaConciliacao.test.ts` (o caminho inteiro, com Postgres).
+
+### A tela de antes
 
 A tela nasceu olhando **do banco para dentro**: "esta linha do extrato tem par?". É a metade que a importação do OFX responde — e, antes dela, a aba "A conciliar" abria vazia dizendo *"nenhum extrato importado"*, como se não houvesse nada a conciliar quando havia dez pagamentos esperando.
 

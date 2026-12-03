@@ -21,3 +21,11 @@ describe('soma do painel de conciliação', () => {
     expect(somaExtrato([{ valor: -500 }])).not.toBe(somaLancamentos([{ tipo: 'RECEITA', valor: 500 }]));
   });
 });
+
+describe('transferência entre contas no painel de soma', () => {
+  it('a saída subtrai e a entrada soma, como no servidor', () => {
+    expect(somaLancamentos([{ tipo: 'TRANSF_SAIDA', valor: 5000 }])).toBe(somaExtrato([{ valor: -5000 }]));
+    expect(somaLancamentos([{ tipo: 'TRANSF_ENTRADA', valor: 1200.5 }])).toBe(somaExtrato([{ valor: 1200.5 }]));
+    expect(somaLancamentos([{ tipo: 'TRANSF_ENTRADA', valor: 100 }, { tipo: 'TRANSF_SAIDA', valor: 30 }])).toBe(7000);
+  });
+});

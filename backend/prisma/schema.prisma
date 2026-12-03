@@ -307,6 +307,7 @@ model Cliente {
   GuiaRecolhimento      GuiaRecolhimento[]
   lancamentosExtrato    LancamentoExtrato[]
   gruposConciliacao     ConciliacaoGrupo[]
+  transferenciasConta   TransferenciaConta[]
   contasBancarias       ContaBancaria[]
   negativasAjuste       NegativaAjuste[]
 
@@ -903,21 +904,22 @@ model Ajuste {
   entidadeBeneficiaria EntidadeBeneficiaria @relation(fields: [entidadeBeneficiariaId], references: [id])
   rateios              RateioParticipante[]
 
-  fontesRecurso    AjusteFonteRecurso[]
-  contasBancarias  AjusteContaBancaria[]
-  termosAditivos   TermoAditivo[]
-  programas        Programa[]
-  planoAplicacao   PlanoAplicacaoItem[]
-  cronograma       CronogramaDesembolsoItem[]
-  bensCedidos      BemCedidoCadastro[]
-  empenhosCadastro EmpenhoCadastro[]
-  prestacoesContas PrestacaoContas[]
-  projetos         Projeto[]
-  tarefas          Tarefa[]
-  compromissos     Compromisso[]
-  pagamentos       Pagamento[]
-  receitas         Receita[]
-  despesas         DocumentoFiscal[]
+  fontesRecurso       AjusteFonteRecurso[]
+  contasBancarias     AjusteContaBancaria[]
+  termosAditivos      TermoAditivo[]
+  programas           Programa[]
+  planoAplicacao      PlanoAplicacaoItem[]
+  cronograma          CronogramaDesembolsoItem[]
+  bensCedidos         BemCedidoCadastro[]
+  empenhosCadastro    EmpenhoCadastro[]
+  prestacoesContas    PrestacaoContas[]
+  projetos            Projeto[]
+  tarefas             Tarefa[]
+  compromissos        Compromisso[]
+  pagamentos          Pagamento[]
+  receitas            Receita[]
+  despesas            DocumentoFiscal[]
+  transferenciasConta TransferenciaConta[]
 
   @@unique([clienteId, codigoAjuste])
   @@index([entidadeBeneficiariaId])
@@ -1653,9 +1655,11 @@ model ContaBancaria {
   criadoEm     DateTime @default(now())
   atualizadoEm DateTime @updatedAt
 
-  cliente      Cliente               @relation(fields: [clienteId], references: [id])
-  contasAjuste AjusteContaBancaria[]
-  receitas     Receita[]
+  cliente               Cliente               @relation(fields: [clienteId], references: [id])
+  contasAjuste          AjusteContaBancaria[]
+  receitas              Receita[]
+  transferenciasSaida   TransferenciaConta[]  @relation("TransferenciaOrigem")
+  transferenciasEntrada TransferenciaConta[]  @relation("TransferenciaDestino")
 
   @@unique([clienteId, banco, agencia, conta, contaTipo])
   @@index([clienteId])
@@ -2727,10 +2731,60 @@ model ConciliacaoGrupo {
   criadoPor  String?  @db.Uuid
   criadoEm   DateTime @default(now())
 
-  cliente    Cliente             @relation(fields: [clienteId], references: [id])
-  extratos   LancamentoExtrato[]
-  pagamentos Pagamento[]
-  receitas   Receita[]
+  cliente               Cliente              @relation(fields: [clienteId], references: [id])
+  extratos              LancamentoExtrato[]
+  pagamentos            Pagamento[]
+  receitas              Receita[]
+  transferenciasOrigem  TransferenciaConta[] @relation("TransferenciaGrupoOrigem")
+  transferenciasDestino TransferenciaConta[] @relation("TransferenciaGrupoDestino")
 
   @@unique([clienteId, numero])
+}
+
+/// Dinheiro que muda de conta dentro da mesma parceria: a aplicação automática
+/// (corrente → investimento, o "BB Rende Fácil"), o resgate (investimento →
+/// corrente) e a transferência entre duas contas da mesma fonte.
+///
+/// **Não é receita nem despesa**, e por isso não vai ao Tribunal: o dinheiro
+/// continua sendo da parceria. Mas muda o saldo de cada conta — e o bloco
+/// Disponibilidades é por banco + agência + conta + tipo. Sem este registro, a
+/// corrente aparecia com o dinheiro que já estava aplicado, e a aplicação
+/// zerada; e o débito do extrato ficava pendente para sempre na conciliação,
+/// ou era "ignorado", que tira da tela sem explicar para onde o dinheiro foi.
+///
+/// O sentido (aplicação, resgate ou entre contas) **não é coluna**: sai do tipo
+/// das duas contas, e gravá-lo daria duas fontes para o mesmo fato.
+///
+/// Uma transferência toca **dois** extratos, e por isso tem dois pares de
+/// conciliação: o débito na conta de origem e o crédito na de destino. Cada
+/// lado se concilia por si — a aplicação automática costuma nem ter extrato
+/// próprio importado, e o lado da corrente não pode esperar por ele.
+model TransferenciaConta {
+  id             String   @id @default(uuid()) @db.Uuid
+  clienteId      String   @db.Uuid
+  ajusteId       String   @db.Uuid
+  data           DateTime @db.Date
+  valor          Decimal  @db.Decimal(15, 2)
+  origemContaId  String   @db.Uuid
+  destinoContaId String   @db.Uuid
+  descricao      String?
+
+  /// O par da conciliação no extrato da conta de **origem** (o débito).
+  grupoOrigemId  String? @db.Uuid
+  /// O par da conciliação no extrato da conta de **destino** (o crédito).
+  grupoDestinoId String? @db.Uuid
+
+  criadoPor    String?  @db.Uuid
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  cliente      Cliente           @relation(fields: [clienteId], references: [id])
+  ajuste       Ajuste            @relation(fields: [ajusteId], references: [id])
+  origemConta  ContaBancaria     @relation("TransferenciaOrigem", fields: [origemContaId], references: [id])
+  destinoConta ContaBancaria     @relation("TransferenciaDestino", fields: [destinoContaId], references: [id])
+  grupoOrigem  ConciliacaoGrupo? @relation("TransferenciaGrupoOrigem", fields: [grupoOrigemId], references: [id], onDelete: SetNull)
+  grupoDestino ConciliacaoGrupo? @relation("TransferenciaGrupoDestino", fields: [grupoDestinoId], references: [id], onDelete: SetNull)
+
+  @@index([clienteId, data])
+  @@index([ajusteId, data])
 }

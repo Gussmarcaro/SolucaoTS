@@ -68,6 +68,7 @@ const DocumentoOficial = lazy(() =>
 const Despesas = pagina(() => import('@/pages/Despesas'), 'Despesas');
 const ReceitasOrgao = pagina(() => import('@/pages/ReceitasOrgao'), 'ReceitasOrgao');
 const PagamentosOrgao = pagina(() => import('@/pages/PagamentosOrgao'), 'PagamentosOrgao');
+const Transferencias = pagina(() => import('@/pages/Transferencias'), 'Transferencias');
 const GuiasRecolhimento = pagina(() => import('@/pages/GuiasRecolhimento'), 'GuiasRecolhimento');
 const Conciliacao = pagina(() => import('@/pages/Conciliacao'), 'Conciliacao');
 const ExecucaoTecnica = pagina(() => import('@/pages/ExecucaoTecnica'), 'ExecucaoTecnica');
@@ -278,6 +279,14 @@ export default function App() {
               element={
                 <RequerPermissao recurso="EXECUCAO_PAGAMENTOS">
                   <PagamentosOrgao />
+                </RequerPermissao>
+              }
+            />
+            <Route
+              path="/execucao/financeiro/transferencias"
+              element={
+                <RequerPermissao recurso="EXECUCAO_TRANSFERENCIAS">
+                  <Transferencias />
                 </RequerPermissao>
               }
             />

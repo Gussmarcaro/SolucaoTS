@@ -2,7 +2,16 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
 import { tenantObrigatorio } from '@/shared/contexto';
 import { ConflictError } from '@/shared/errors';
-import type { IConciliacaoRepository, LancamentoParaGrupo } from '@/application/conciliacao/IConciliacaoRepository';
+import type {
+  CandidatoDescrito,
+  IConciliacaoRepository,
+  IdsLancamentos,
+  LancamentoParaGrupo,
+  TransferenciaDoExtrato,
+} from '@/application/conciliacao/IConciliacaoRepository';
+import type { ContaResumo } from '@/application/transferencia/ITransferenciaRepository';
+import { contasCadastroDoAjusteNoBanco } from './PrismaTransferenciaRepository';
+import { ROTULO_SENTIDO, pareceTransferencia, sentidoDaTransferencia } from '@/core/transferencia/transferencia';
 import type { ContaDoExtrato, LancamentoConciliacao, LinhaExtrato } from '@/application/conciliacao/dtos';
 import type { LancamentoOfx, TipoLancamentoExtrato } from '@/infrastructure/parsers/parseOfx';
 import type { Candidato } from '@/core/conciliacao/sugerir';
@@ -43,7 +52,71 @@ function toDomain(row: Row): LinhaExtrato {
     ignorado: row.ignorado,
     observacao: row.observacao,
     sugestao: null,
+    pareceTransferencia: !row.grupo && !row.ignorado && pareceTransferencia(row.descricao),
   };
+}
+
+/** Como a conta aparece na descrição da transferência. */
+const rotuloConta = (c: { apelido: string | null; conta: string; contaTipo: number | null }) =>
+  c.apelido || `c/ ${c.conta}${c.contaTipo === 2 ? ' (aplicação)' : ''}`;
+
+const contaSel = { select: { id: true, banco: true, agencia: true, conta: true, contaTipo: true, apelido: true } } as const;
+const transfSel = {
+  id: true,
+  ajusteId: true,
+  data: true,
+  valor: true,
+  descricao: true,
+  grupoOrigem: { select: { id: true, numero: true } },
+  grupoDestino: { select: { id: true, numero: true } },
+  origemConta: contaSel,
+  destinoConta: contaSel,
+} satisfies Prisma.TransferenciaContaSelect;
+type TransfRow = Prisma.TransferenciaContaGetPayload<{ select: typeof transfSel }>;
+
+/** "Aplicação · c/ 99999-1 → c/ 99999-1 (aplicação) — BB RENDE FÁCIL" */
+function descreverTransferencia(t: TransfRow): string {
+  const sentido = ROTULO_SENTIDO[sentidoDaTransferencia(t.origemConta.contaTipo, t.destinoConta.contaTipo)];
+  const obs = t.descricao ? ` — ${t.descricao}` : '';
+  return `${sentido} · ${rotuloConta(t.origemConta)} → ${rotuloConta(t.destinoConta)}${obs}`;
+}
+
+/**
+ * Os lados da transferência que aparecem na coluna do sistema.
+ *
+ * Sem conta escolhida, os dois. Com conta, só o daquela conta — pelo **id**:
+ * corrente e aplicação do Banco do Brasil têm o mesmo número, e por dígitos a
+ * saída e a entrada apareceriam juntas no extrato da corrente.
+ */
+function ladosDaTransferencia(t: TransfRow, contaBancariaId?: string): LancamentoConciliacao[] {
+  const lados: { tipo: 'TRANSF_SAIDA' | 'TRANSF_ENTRADA'; grupo: { id: string; numero: number } | null }[] = [];
+  if (!contaBancariaId || t.origemConta.id === contaBancariaId) lados.push({ tipo: 'TRANSF_SAIDA', grupo: t.grupoOrigem });
+  if (!contaBancariaId || t.destinoConta.id === contaBancariaId) lados.push({ tipo: 'TRANSF_ENTRADA', grupo: t.grupoDestino });
+  return lados.map((l) => ({
+    id: t.id,
+    tipo: l.tipo,
+    descricao: descreverTransferencia(t),
+    valor: Number(t.valor),
+    data: paraDataISO(t.data),
+    grupo: l.grupo,
+  }));
+}
+
+/** Prende os lados de transferência ao grupo, só se ainda estiverem livres. */
+async function vincularTransferencias(
+  // O client da transação tem o tipo das extensions; basta-nos o updateMany.
+  tx: { transferenciaConta: Pick<typeof prisma.transferenciaConta, 'updateMany'> },
+  grupoId: string,
+  ids: string[],
+  lado: 'SAIDA' | 'ENTRADA',
+  ocupado: () => Error,
+) {
+  if (!ids.length) return;
+  const r =
+    lado === 'SAIDA'
+      ? await tx.transferenciaConta.updateMany({ where: { id: { in: ids }, grupoOrigemId: null }, data: { grupoOrigemId: grupoId } })
+      : await tx.transferenciaConta.updateMany({ where: { id: { in: ids }, grupoDestinoId: null }, data: { grupoDestinoId: grupoId } });
+  if (r.count !== ids.length) throw ocupado();
 }
 
 /**
@@ -269,6 +342,34 @@ export class PrismaConciliacaoRepository implements IConciliacaoRepository {
       .map((r) => ({ id: r.id, valor: Number(r.valor), data: paraDataISO(r.dataRepasse!) }));
   }
 
+  async candidatosTransferencia(
+    de: string,
+    ate: string,
+    ajusteId?: string,
+    contaBancariaId?: string,
+  ): Promise<{ saidas: CandidatoDescrito[]; entradas: CandidatoDescrito[] }> {
+    const rows = await prisma.transferenciaConta.findMany({
+      where: {
+        data: { gte: parseDataISO(de), lte: parseDataISO(ate) },
+        OR: [{ grupoOrigemId: null }, { grupoDestinoId: null }],
+        ...(ajusteId ? { ajusteId } : {}),
+      },
+      select: transfSel,
+    });
+    const saidas: CandidatoDescrito[] = [];
+    const entradas: CandidatoDescrito[] = [];
+    for (const t of rows)
+      for (const l of ladosDaTransferencia(t, contaBancariaId)) {
+        if (l.grupo) continue;
+        (l.tipo === 'TRANSF_SAIDA' ? saidas : entradas).push({ id: l.id, valor: l.valor, data: l.data, descricao: l.descricao });
+      }
+    return { saidas, entradas };
+  }
+
+  contasCadastroDoAjuste(ajusteId: string): Promise<ContaResumo[]> {
+    return contasCadastroDoAjusteNoBanco(ajusteId);
+  }
+
   async descreverLancamentos(ids: { pagamentos: string[]; receitas: string[] }) {
     const mapa = new Map<string, { descricao: string; valor: number; data: string }>();
 
@@ -310,9 +411,10 @@ export class PrismaConciliacaoRepository implements IConciliacaoRepository {
     ate: string,
     ajusteId?: string,
     conta?: ContaBancariaChave,
+    contaBancariaId?: string,
   ): Promise<LancamentoConciliacao[]> {
     const grupo = { select: { id: true, numero: true } } as const;
-    const [pagamentos, receitas] = await Promise.all([
+    const [pagamentos, receitas, transferencias] = await Promise.all([
       prisma.pagamento.findMany({
         where: {
           dataPagamento: { gte: parseDataISO(de), lte: parseDataISO(ate) },
@@ -346,9 +448,17 @@ export class PrismaConciliacaoRepository implements IConciliacaoRepository {
           conciliacaoGrupo: grupo,
         },
       }),
+      prisma.transferenciaConta.findMany({
+        where: {
+          data: { gte: parseDataISO(de), lte: parseDataISO(ate) },
+          ...(ajusteId ? { ajusteId } : {}),
+        },
+        select: transfSel,
+      }),
     ]);
 
     return [
+      ...transferencias.flatMap((t) => ladosDaTransferencia(t, contaBancariaId)),
       ...pagamentos
         .filter((r) => daConta(conta, { banco: r.banco, agencia: r.agencia, conta: r.contaCorrente }))
         .map((r) => ({
@@ -373,8 +483,9 @@ export class PrismaConciliacaoRepository implements IConciliacaoRepository {
     ].sort((a, b) => a.data.localeCompare(b.data) || a.valor - b.valor);
   }
 
-  async lancamentosPorIds(ids: { pagamentos: string[]; receitas: string[] }): Promise<LancamentoParaGrupo[]> {
-    const [pagamentos, receitas] = await Promise.all([
+  async lancamentosPorIds(ids: IdsLancamentos): Promise<LancamentoParaGrupo[]> {
+    const idsTransf = [...new Set([...ids.transferenciasSaida, ...ids.transferenciasEntrada])];
+    const [pagamentos, receitas, transferencias] = await Promise.all([
       ids.pagamentos.length
         ? prisma.pagamento.findMany({
             where: { id: { in: ids.pagamentos } },
@@ -387,8 +498,28 @@ export class PrismaConciliacaoRepository implements IConciliacaoRepository {
             select: { id: true, valor: true, ajusteId: true, conciliacaoGrupoId: true },
           })
         : [],
+      idsTransf.length ? prisma.transferenciaConta.findMany({ where: { id: { in: idsTransf } }, select: transfSel }) : [],
     ]);
+    const porId = new Map(transferencias.map((t) => [t.id, t]));
+    const lado = (id: string, tipo: 'TRANSF_SAIDA' | 'TRANSF_ENTRADA'): LancamentoParaGrupo[] => {
+      const t = porId.get(id);
+      if (!t) return [];
+      const saida = tipo === 'TRANSF_SAIDA';
+      const c = saida ? t.origemConta : t.destinoConta;
+      return [
+        {
+          id,
+          tipo,
+          valor: Number(t.valor),
+          ajusteId: t.ajusteId,
+          conciliado: !!(saida ? t.grupoOrigem : t.grupoDestino),
+          conta: { banco: c.banco, agencia: c.agencia, conta: c.conta },
+        },
+      ];
+    };
     return [
+      ...ids.transferenciasSaida.flatMap((id) => lado(id, 'TRANSF_SAIDA')),
+      ...ids.transferenciasEntrada.flatMap((id) => lado(id, 'TRANSF_ENTRADA')),
       ...pagamentos.map((p) => ({ id: p.id, tipo: 'PAGAMENTO' as const, valor: Number(p.valor), ajusteId: p.ajusteId, conciliado: !!p.conciliacaoGrupoId })),
       ...receitas.map((r) => ({ id: r.id, tipo: 'RECEITA' as const, valor: Number(r.valor), ajusteId: r.ajusteId, conciliado: !!r.conciliacaoGrupoId })),
     ];
@@ -406,6 +537,8 @@ export class PrismaConciliacaoRepository implements IConciliacaoRepository {
     extratoIds: string[];
     pagamentoIds: string[];
     receitaIds: string[];
+    transferenciaSaidaIds: string[];
+    transferenciaEntradaIds: string[];
     observacao: string | null;
   }): Promise<{ id: string; numero: number }> {
     const clienteId = tenantObrigatorio('ConciliacaoGrupo');
@@ -439,8 +572,59 @@ export class PrismaConciliacaoRepository implements IConciliacaoRepository {
         });
         if (r.count !== dados.receitaIds.length) throw ocupado();
       }
+      await vincularTransferencias(tx, grupo.id, dados.transferenciaSaidaIds, 'SAIDA', ocupado);
+      await vincularTransferencias(tx, grupo.id, dados.transferenciaEntradaIds, 'ENTRADA', ocupado);
       return grupo;
     });
+  }
+
+  /**
+   * A transferência nasce e já se concilia — uma linha do extrato, um lado da
+   * transferência, um par cada. Tudo numa transação: lançar metade de um lote
+   * de cinquenta aplicações automáticas deixaria a pessoa sem saber quais
+   * entraram.
+   *
+   * A linha é presa com `updateMany` condicionado a "ainda livre", como em
+   * `criarGrupo`: se alguém a conciliou no meio do caminho, nada é gravado.
+   */
+  async lancarTransferencias(itens: TransferenciaDoExtrato[]): Promise<{ numeros: number[] }> {
+    const clienteId = tenantObrigatorio('TransferenciaConta');
+    return prisma.$transaction(
+      async (tx) => {
+        const ultimo = await tx.conciliacaoGrupo.aggregate({ where: { clienteId }, _max: { numero: true } });
+        let numero = ultimo._max.numero ?? 0;
+        const numeros: number[] = [];
+        for (const it of itens) {
+          numero += 1;
+          const grupo = await tx.conciliacaoGrupo.create({
+            data: { clienteId, numero, observacao: 'Transferência entre contas lançada pela conciliação' },
+            select: { id: true, numero: true },
+          });
+          const presa = await tx.lancamentoExtrato.updateMany({
+            where: { id: it.extratoId, grupoId: null, ignorado: false },
+            data: { grupoId: grupo.id, conciliadoEm: new Date() },
+          });
+          if (presa.count !== 1)
+            throw new ConflictError('Uma das linhas foi conciliada ou ignorada agora há pouco. Atualize a tela e tente de novo.');
+          await tx.transferenciaConta.create({
+            data: {
+              clienteId,
+              ajusteId: it.ajusteId,
+              data: it.data,
+              valor: it.valor,
+              origemContaId: it.origemContaId,
+              destinoContaId: it.destinoContaId,
+              descricao: it.descricao,
+              ...(it.lado === 'SAIDA' ? { grupoOrigemId: grupo.id } : { grupoDestinoId: grupo.id }),
+            },
+          });
+          numeros.push(grupo.numero);
+        }
+        return { numeros };
+      },
+      // Um lote de dezenas de linhas passa dos 5 s padrão num banco remoto.
+      { timeout: 60_000, maxWait: 10_000 },
+    );
   }
 
   async desfazerGrupo(id: string): Promise<boolean> {
@@ -451,6 +635,8 @@ export class PrismaConciliacaoRepository implements IConciliacaoRepository {
       prisma.lancamentoExtrato.updateMany({ where: { grupoId: id }, data: { grupoId: null, conciliadoEm: null } }),
       prisma.pagamento.updateMany({ where: { conciliacaoGrupoId: id }, data: { conciliacaoGrupoId: null } }),
       prisma.receita.updateMany({ where: { conciliacaoGrupoId: id }, data: { conciliacaoGrupoId: null } }),
+      prisma.transferenciaConta.updateMany({ where: { grupoOrigemId: id }, data: { grupoOrigemId: null } }),
+      prisma.transferenciaConta.updateMany({ where: { grupoDestinoId: id }, data: { grupoDestinoId: null } }),
       prisma.conciliacaoGrupo.delete({ where: { id } }),
     ]);
     return true;

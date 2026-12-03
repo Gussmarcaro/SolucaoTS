@@ -70,3 +70,28 @@ describe('motivoRecusa', () => {
     expect(motivoRecusa([ex('e', -1), ex('e', -1)], [pag('p', 2)])).toMatch(/duas vezes/);
   });
 });
+
+describe('transferência entre contas no par', () => {
+  const tsai = (id: string, valor: number): ItemLancamento => ({ id, tipo: 'TRANSF_SAIDA', valor, conciliado: false });
+  const tent = (id: string, valor: number): ItemLancamento => ({ id, tipo: 'TRANSF_ENTRADA', valor, conciliado: false });
+
+  it('a aplicação automática (débito na corrente) casa com a saída da transferência', () => {
+    expect(motivoRecusa([ex('e', -5000)], [tsai('t', 5000)])).toBeNull();
+  });
+
+  it('o resgate (crédito na corrente) casa com a entrada', () => {
+    expect(motivoRecusa([ex('e', 1200.5)], [tent('t', 1200.5)])).toBeNull();
+  });
+
+  it('o sentido conta: débito não fecha com a entrada', () => {
+    expect(motivoRecusa([ex('e', -5000)], [tent('t', 5000)])).toMatch(/não batem/);
+  });
+
+  it('os dois lados da mesma transferência no mesmo par são recusados', () => {
+    expect(motivoRecusa([ex('e', 0)], [tsai('t', 10), tent('t', 10)])).toMatch(/dois lados/);
+  });
+
+  it('soma: entrada positiva, saída negativa', () => {
+    expect(somaLancamentos([tent('a', 100), tsai('b', 30)])).toBe(7000);
+  });
+});

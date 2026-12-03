@@ -37,6 +37,7 @@ import { ReceitaOrgaoController } from '@/presentation/controllers/ReceitaOrgaoC
 import { PagamentoOrgaoController } from '@/presentation/controllers/PagamentoOrgaoController';
 import { GuiaRecolhimentoController } from '@/presentation/controllers/GuiaRecolhimentoController';
 import { ConciliacaoController } from '@/presentation/controllers/ConciliacaoController';
+import { TransferenciaController } from '@/presentation/controllers/TransferenciaController';
 import { ExecucaoTecnicaController } from '@/presentation/controllers/ExecucaoTecnicaController';
 import { ContaBancariaController } from '@/presentation/controllers/ContaBancariaController';
 import { NotaRapidaController } from '@/presentation/controllers/NotaRapidaController';
@@ -158,6 +159,16 @@ routes.post('/pagamentos/ratear', exigirPermissao('EXECUCAO_PAGAMENTOS'), (req, 
 routes.put('/pagamentos/:id', exigirPermissao('EXECUCAO_PAGAMENTOS'), (req, res, next) => pagamentosOrgao.atualizar(req, res, next));
 routes.delete('/pagamentos/:id', exigirPermissao('EXECUCAO_PAGAMENTOS'), (req, res, next) => pagamentosOrgao.excluir(req, res, next));
 
+// Transferências entre contas da mesma parceria — a aplicação automática (BB
+// Rende Fácil), o resgate, a transferência entre contas da mesma fonte. Não é
+// receita nem despesa: recurso próprio, como os outros lançamentos.
+const transferencias = new TransferenciaController();
+routes.get('/transferencias', exigirPermissao('EXECUCAO_TRANSFERENCIAS'), (req, res, next) => transferencias.listar(req, res, next));
+routes.get('/transferencias/contas', exigirPermissao('EXECUCAO_TRANSFERENCIAS'), (req, res, next) => transferencias.contas(req, res, next));
+routes.post('/transferencias', exigirPermissao('EXECUCAO_TRANSFERENCIAS'), (req, res, next) => transferencias.criar(req, res, next));
+routes.put('/transferencias/:id', exigirPermissao('EXECUCAO_TRANSFERENCIAS'), (req, res, next) => transferencias.atualizar(req, res, next));
+routes.delete('/transferencias/:id', exigirPermissao('EXECUCAO_TRANSFERENCIAS'), (req, res, next) => transferencias.excluir(req, res, next));
+
 // Guias de recolhimento das retenções. Recurso próprio: recolher tributo é
 // tarefa de quem cuida do fiscal, não necessariamente de quem lança nota.
 const guias = new GuiaRecolhimentoController();
@@ -182,6 +193,10 @@ routes.put('/conciliacao/:id', exigirPermissao('EXECUCAO_CONCILIACAO'), (req, re
 routes.get('/conciliacao/lancamentos', exigirPermissao('EXECUCAO_CONCILIACAO'), (req, res, next) => conciliacao.lancamentos(req, res, next));
 routes.post('/conciliacao/grupos', exigirPermissao('EXECUCAO_CONCILIACAO'), (req, res, next) => conciliacao.criarGrupo(req, res, next));
 routes.delete('/conciliacao/grupos/:id', exigirPermissao('EXECUCAO_CONCILIACAO', { DELETE: 'UPDATE' }), (req, res, next) => conciliacao.desfazerGrupo(req, res, next));
+// A transferência nasce aqui e já conciliada. Entra pelo recurso da
+// Conciliação: é o atalho de quem confere o extrato, e cria só o que a linha
+// do banco já testemunhou — não abre a aba de Transferências para quem não a tem.
+routes.post('/conciliacao/transferencias', exigirPermissao('EXECUCAO_CONCILIACAO'), (req, res, next) => conciliacao.lancarTransferencias(req, res, next));
 routes.post('/conciliacao/sugeridas', exigirPermissao('EXECUCAO_CONCILIACAO'), (req, res, next) => conciliacao.conciliarSugeridas(req, res, next));
 /*
  * Execução → Técnico: o realizado das metas, lançado ao longo do ano.

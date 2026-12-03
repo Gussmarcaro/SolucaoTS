@@ -50,6 +50,8 @@ export interface SaldoSugerido {
   banco: number | null;
   agencia: string | number | null;
   conta: string | null;
+  /** 1 = corrente, 2 = investimento: corrente e aplicação de mesmo número são duas contas. */
+  contaTipo: number;
   entradas: number;
   saidas: number;
   saldoContabil: number;

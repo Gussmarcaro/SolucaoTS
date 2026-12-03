@@ -109,6 +109,15 @@ export class ConciliacaoController {
     }
   }
 
+  /** "Lançar como transferência": cria a transferência e concilia cada linha com ela. */
+  async lancarTransferencias(req: Request, res: Response, next: NextFunction) {
+    try {
+      return res.status(201).json(await casos.lancarTransferencias(req.body ?? {}, filtrosDe(req).ajusteId));
+    } catch (e) {
+      return next(e);
+    }
+  }
+
   async conciliarSugeridas(req: Request, res: Response, next: NextFunction) {
     try {
       const ids = Array.isArray(req.body?.extratoIds) ? (req.body.extratoIds as unknown[]).map(String) : [];

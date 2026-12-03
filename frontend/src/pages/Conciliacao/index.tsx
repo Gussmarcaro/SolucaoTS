@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Ban, CheckCheck, Link2, Loader2, RotateCcw, Search, Upload, X } from 'lucide-react';
+import { AlertCircle, ArrowLeftRight, Ban, CheckCheck, Link2, Loader2, RotateCcw, Search, Upload, X } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
+import { Modal } from '@/components/ui/Modal';
 import { cn } from '@/lib/cn';
 import { usePermissoes } from '@/contexts/PermissoesContext';
 import { useAjusteExecucao } from '@/contexts/AjusteExecucaoContext';
@@ -13,6 +14,8 @@ import { conciliacaoApi } from '@/services/conciliacao.service';
 import { extrairMensagemErro } from '@/services/http';
 import { dataBr, formatarMoeda } from '@/lib/masks';
 import {
+  ROTULO_TIPO_LANCAMENTO,
+  sinalDoTipo,
   somaExtrato,
   somaLancamentos,
   type ContaDoExtrato,
@@ -121,6 +124,8 @@ export function Conciliacao() {
   const [buscaExt, setBuscaExt] = useState('');
   const [selSis, setSelSis] = useState<Set<string>>(new Set());
   const [selExt, setSelExt] = useState<Set<string>>(new Set());
+  /** "Lançar como transferência": aberto, com a outra ponta escolhida. */
+  const [transf, setTransf] = useState<{ contrapartidaId: string } | null>(null);
 
   // Data pela metade não vai ao servidor (o <input type="date"> aceita ano de
   // cinco dígitos enquanto se digita, e o servidor recusaria).
@@ -289,6 +294,8 @@ export function Conciliacao() {
           extratoIds: linhasSel.map((l) => l.id),
           pagamentoIds: lancSel.filter((l) => l.tipo === 'PAGAMENTO').map((l) => l.id),
           receitaIds: lancSel.filter((l) => l.tipo === 'RECEITA').map((l) => l.id),
+          transferenciaSaidaIds: lancSel.filter((l) => l.tipo === 'TRANSF_SAIDA').map((l) => l.id),
+          transferenciaEntradaIds: lancSel.filter((l) => l.tipo === 'TRANSF_ENTRADA').map((l) => l.id),
         },
         filtros,
       );
@@ -320,6 +327,59 @@ export function Conciliacao() {
         return n;
       });
     });
+
+  /*
+   * "Lançar como transferência" — o caminho do BB Rende Fácil.
+   *
+   * A conta do extrato é a do filtro, quando escolhida; sem filtro, o servidor
+   * a deduz dos dígitos (e, entre corrente e aplicação de mesmo número, fica
+   * com a corrente — é o OFX que se baixa). A contrapartida é a outra ponta,
+   * e a sugestão é a aplicação da mesma conta.
+   */
+  const pareceTransf = extPend.filter((l) => l.pareceTransferencia && !l.sugestao);
+  const contaDoFiltro = contas.find((c) => c.id === contaBancariaId) ?? null;
+  const digitos = (v: string | null | undefined) => (v ?? '').replace(/\D/g, '').replace(/^0+/, '');
+  const contaDoExtrato =
+    contaDoFiltro ??
+    (linhasSel.length
+      ? (contas.find((c) => (c.contaTipo ?? 1) === 1 && c.banco === linhasSel[0].banco && digitos(c.conta) === digitos(linhasSel[0].conta)) ??
+        null)
+      : null);
+  const contrapartidas = contas.filter((c) => c.id !== contaDoExtrato?.id);
+  const debitosSel = linhasSel.filter((l) => l.valor < 0);
+  const creditosSel = linhasSel.filter((l) => l.valor >= 0);
+
+  function abrirTransferencia() {
+    // A aplicação de mesmo número é a contrapartida do caso comum.
+    const sugerida =
+      contrapartidas.find(
+        (c) => c.contaTipo === 2 && contaDoExtrato && digitos(c.conta) === digitos(contaDoExtrato.conta),
+      ) ??
+      contrapartidas.find((c) => c.contaTipo === 2) ??
+      contrapartidas[0];
+    setTransf({ contrapartidaId: sugerida?.id ?? '' });
+  }
+
+  const lancarTransferencias = () =>
+    agir(async () => {
+      if (!transf?.contrapartidaId) throw new Error('Escolha a outra conta da transferência.');
+      const r = await conciliacaoApi.lancarTransferencias(
+        {
+          extratoIds: linhasSel.map((l) => l.id),
+          contrapartidaContaId: transf.contrapartidaId,
+          contaExtratoId: contaDoFiltro?.id,
+        },
+        filtros,
+      );
+      setTransf(null);
+      limpar();
+      return `${r.lancadas} transferência(s) lançada(s) e conciliada(s)${r.numeros.length ? ` (P${r.numeros[0]}${r.numeros.length > 1 ? ` a P${r.numeros[r.numeros.length - 1]}` : ''})` : ''}. Elas aparecem em Execução → Financeiro → Transferências entre Contas.`;
+    });
+
+  const selecionarTransferencias = () => {
+    setSelSis(new Set());
+    setSelExt(new Set(pareceTransf.map((l) => l.id)));
+  };
 
   const ignorarSelecionadas = () =>
     agir(async () => {
@@ -411,8 +471,20 @@ export function Conciliacao() {
         <div className="w-40">
           <Input label="Até" name="ate" type="date" value={ate} onChange={(e) => setAte(e.target.value)} />
         </div>
+        {podeEditar && pareceTransf.length > 0 && (
+          <Button
+            variant="secondary"
+            onClick={selecionarTransferencias}
+            disabled={ocupado}
+            className="ml-auto"
+            title='Marca as linhas do extrato que parecem aplicação ou resgate automático ("BB RENDE FÁCIL")'
+          >
+            <ArrowLeftRight className="h-4 w-4" />
+            Marcar aplicações/resgates ({pareceTransf.length})
+          </Button>
+        )}
         {podeEditar && comSugestao.length > 0 && (
-          <Button variant="secondary" onClick={conciliarSugeridas} disabled={ocupado} className="ml-auto">
+          <Button variant="secondary" onClick={conciliarSugeridas} disabled={ocupado} className={pareceTransf.length > 0 ? '' : 'ml-auto'}>
             <CheckCheck className="h-4 w-4" />
             Conciliar todas as sugeridas ({comSugestao.length})
           </Button>
@@ -474,8 +546,8 @@ export function Conciliacao() {
                     onAlternar={() => alternarSis(l)}
                     data={l.data}
                     titulo={l.descricao}
-                    sub={l.tipo === 'RECEITA' ? 'Receita' : 'Pagamento'}
-                    valor={l.tipo === 'RECEITA' ? l.valor : -l.valor}
+                    sub={ROTULO_TIPO_LANCAMENTO[l.tipo]}
+                    valor={sinalDoTipo(l.tipo) * l.valor}
                     onDesfazer={podeEditar && l.grupo ? () => desfazer(l.grupo!) : undefined}
                     ocupado={ocupado}
                   />
@@ -527,9 +599,11 @@ export function Conciliacao() {
                       ? 'Ignorada'
                       : !l.grupo && l.sugestao
                         ? `Sugestão: ${l.sugestao.descricao}`
-                        : undefined
+                        : l.pareceTransferencia
+                          ? 'Parece aplicação/resgate automático — lance como transferência'
+                          : undefined
                   }
-                  subTom={!l.grupo && l.sugestao ? 'sugestao' : undefined}
+                  subTom={!l.grupo && l.sugestao ? 'sugestao' : l.pareceTransferencia ? 'transf' : undefined}
                   valor={l.valor}
                   onDesfazer={podeEditar && l.grupo ? () => desfazer(l.grupo!) : undefined}
                   onIgnorar={podeEditar && !l.grupo ? () => ignorar(l, !l.ignorado) : undefined}
@@ -560,8 +634,19 @@ export function Conciliacao() {
                   {ocupado ? <Loader2 className="h-4 w-4 animate-spin" /> : <Link2 className="h-4 w-4" />}
                   Conciliar selecionados
                 </Button>
+                {linhasSel.length > 0 && lancSel.length === 0 && ajusteId && (
+                  <Button
+                    variant="secondary"
+                    onClick={abrirTransferencia}
+                    disabled={ocupado}
+                    title="Aplicação/resgate automático (BB Rende Fácil) e transferência entre contas desta parceria: cria a transferência e já concilia"
+                  >
+                    <ArrowLeftRight className="h-4 w-4" />
+                    Lançar como transferência
+                  </Button>
+                )}
                 {linhasSel.length > 0 && lancSel.length === 0 && (
-                  <Button variant="secondary" onClick={ignorarSelecionadas} disabled={ocupado} title="Tarifa, rendimento, transferência entre contas próprias">
+                  <Button variant="secondary" onClick={ignorarSelecionadas} disabled={ocupado} title="Tarifa e o que não tem par no sistema">
                     <Ban className="h-4 w-4" />
                     Ignorar
                   </Button>
@@ -591,11 +676,86 @@ export function Conciliacao() {
           o lançamento não existe — falta lançá-lo — ou que há mais de um idêntico.
         </p>
         <p>
-          <strong>Ignorar</strong> é para o que não tem par e não deve ter: tarifa, rendimento de aplicação,
-          transferência entre contas próprias. <strong>Reimportar é seguro:</strong> o sistema reconhece as transações
-          que já entraram.
+          <strong>Lançar como transferência</strong> é para a aplicação e o resgate automáticos (BB Rende Fácil) e a
+          transferência entre contas desta parceria: não são pagamento nem receita, mas mudam o saldo de cada conta. A
+          transferência é criada e já sai conciliada. O <strong>rendimento</strong> da aplicação é receita (aplicações
+          financeiras): lance-o em Receitas e concilie normalmente.
+        </p>
+        <p>
+          <strong>Ignorar</strong> fica para o que não tem par e não deve ter, como a tarifa sem lançamento.{' '}
+          <strong>Reimportar é seguro:</strong> o sistema reconhece as transações que já entraram.
         </p>
       </div>
+
+      <Modal
+        open={!!transf}
+        onClose={() => setTransf(null)}
+        title="Lançar como transferência entre contas"
+        size="lg"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setTransf(null)} disabled={ocupado}>
+              Cancelar
+            </Button>
+            <Button onClick={lancarTransferencias} disabled={ocupado || !transf?.contrapartidaId}>
+              {ocupado ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowLeftRight className="h-4 w-4" />}
+              Lançar e conciliar {linhasSel.length}
+            </Button>
+          </>
+        }
+      >
+        {transf && (
+          <div className="space-y-4 text-sm text-ink-600 dark:text-ink-300">
+            <p>
+              Cada linha marcada vira uma transferência e já sai conciliada com ela.{' '}
+              {contaDoExtrato ? (
+                <>
+                  Extrato da conta <strong>{contaDoExtrato.apelido || `${contaDoExtrato.conta} (${contaDoExtrato.contaTipo === 2 ? 'aplicação' : 'corrente'})`}</strong>.
+                </>
+              ) : (
+                <>O servidor identifica a conta do extrato pelos números; se houver dúvida, escolha a conta no filtro.</>
+              )}
+            </p>
+            {contrapartidas.length === 0 ? (
+              <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+                Esta parceria não declara outra conta do cadastro. Cadastre a conta de aplicação em Cadastro → Financeiro →
+                Contas Bancárias (mesmo número da corrente, tipo <strong>Investimento</strong>, mesma fonte) e declare-a em
+                Ajuste → Fontes de Recursos e Contas.
+              </p>
+            ) : (
+              <Select
+                label="A outra conta *"
+                name="contrapartida"
+                value={transf.contrapartidaId}
+                onChange={(e) => setTransf({ contrapartidaId: e.target.value })}
+                options={contrapartidas.map((c) => ({
+                  value: c.id,
+                  label: `${c.apelido || c.conta} — ${c.contaTipo === 2 ? 'aplicação' : 'corrente'} · ${rotuloBanco(c.banco)}`,
+                }))}
+                placeholder="Escolha..."
+              />
+            )}
+            <ul className="space-y-1 rounded-lg border border-ink-200 px-3 py-2 text-xs dark:border-ink-700">
+              {debitosSel.length > 0 && (
+                <li>
+                  <strong>{debitosSel.length}</strong> débito(s), {formatarMoeda(Math.abs(somaExtrato(debitosSel)) / 100)}: saem desta
+                  conta para a outra (aplicação).
+                </li>
+              )}
+              {creditosSel.length > 0 && (
+                <li>
+                  <strong>{creditosSel.length}</strong> crédito(s), {formatarMoeda(somaExtrato(creditosSel) / 100)}: voltam da outra
+                  conta para esta (resgate).
+                </li>
+              )}
+            </ul>
+            <p className="text-xs text-ink-400">
+              Não é receita nem despesa e não vai ao Tribunal; o saldo de cada conta muda na Disponibilidade da prestação.
+              Para corrigir, desfaça o par e exclua a transferência em Execução → Financeiro → Transferências entre Contas.
+            </p>
+          </div>
+        )}
+      </Modal>
     </>
   );
 }
@@ -729,7 +889,7 @@ function Linha(props: {
   data: string;
   titulo: string;
   sub?: string;
-  subTom?: 'sugestao';
+  subTom?: 'sugestao' | 'transf';
   valor: number;
   onDesfazer?: () => void;
   onIgnorar?: () => void;
@@ -769,7 +929,11 @@ function Linha(props: {
           )}
           {props.sub && (
             <span
-              className={cn('truncate', props.subTom === 'sugestao' ? 'text-amber-700 dark:text-amber-300' : 'text-ink-400')}
+              className={cn('truncate', props.subTom === 'sugestao'
+                  ? 'text-amber-700 dark:text-amber-300'
+                  : props.subTom === 'transf'
+                    ? 'text-sky-700 dark:text-sky-300'
+                    : 'text-ink-400')}
               title={props.sub}
             >
               {props.sub}

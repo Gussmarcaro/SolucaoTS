@@ -264,7 +264,9 @@ function DispForm({
     (x) =>
       String(x.banco ?? '') === apenasDigitos(banco) &&
       apenasDigitos(String(x.agencia ?? '')) === apenasDigitos(agencia) &&
-      apenasDigitos(String(x.conta ?? '')) === apenasDigitos(conta),
+      apenasDigitos(String(x.conta ?? '')) === apenasDigitos(conta) &&
+      // Corrente e aplicação do BB têm o mesmo número: o tipo é que separa.
+      (!apenasDigitos(contaTipo) || x.contaTipo === Number(apenasDigitos(contaTipo))),
   );
 
   const escolherConta = (id: string) => {
@@ -354,7 +356,7 @@ function DispForm({
               {formatarMoeda(sugestao.saldoContabil)}
             </strong>{' '}
             ({formatarMoeda(sugestao.entradas)} entraram, {formatarMoeda(sugestao.saidas)} saíram,{' '}
-            {sugestao.lancamentos} lançamento{sugestao.lancamentos === 1 ? '' : 's'}){' '}
+            {sugestao.lancamentos} lançamento{sugestao.lancamentos === 1 ? '' : 's'}, incluindo as transferências entre contas){' '}
             <button
               type="button"
               onClick={() => setSaldoCont(numeroParaMascaraMoeda(sugestao.saldoContabil))}

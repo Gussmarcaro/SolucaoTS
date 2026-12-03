@@ -3,7 +3,7 @@ import { prisma } from './prisma';
 import type { IDisponibilidadeRepository } from '@/application/disponibilidade/IDisponibilidadeRepository';
 import type { DadosDisponibilidade } from '@/application/disponibilidade/dtos';
 import type { Disponibilidade } from '@/core/disponibilidade/Disponibilidade';
-import { saldoContabilDaConta, type SaldoSugerido } from '@/application/disponibilidade/saldoContabil';
+import { saldoContabilDaConta, tipoPresumido, type SaldoSugerido } from '@/application/disponibilidade/saldoContabil';
 import { chaveDaConta } from '@/core/conciliacao/contas';
 
 const selecao = {
@@ -82,46 +82,73 @@ export class PrismaDisponibilidadeRepository implements IDisponibilidadeReposito
     // O último dia do exercício, que é o que o manual fixa como data do saldo.
     const ate = new Date(Date.UTC(prestacao.ano, 11, 31));
 
-    const [contas, receitas, pagamentos] = await Promise.all([
+    const contaSel = { select: { banco: true, agencia: true, conta: true, contaTipo: true } } as const;
+    const [contas, receitas, pagamentos, transferencias] = await Promise.all([
       prisma.ajusteContaBancaria.findMany({
         where: { ajusteId: prestacao.ajusteId },
-        select: { banco: true, agencia: true, conta: true },
+        select: { banco: true, agencia: true, conta: true, contaTipo: true },
       }),
       prisma.receita.findMany({
         where: { ajusteId: prestacao.ajusteId, dataRepasse: { lte: ate } },
-        select: { valor: true, banco: true, agencia: true, contaCorrente: true },
+        select: { valor: true, banco: true, agencia: true, contaCorrente: true, contaBancaria: { select: { contaTipo: true } } },
       }),
       prisma.pagamento.findMany({
         where: { ajusteId: prestacao.ajusteId, dataPagamento: { lte: ate } },
         select: { valor: true, banco: true, agencia: true, contaCorrente: true },
       }),
+      prisma.transferenciaConta.findMany({
+        where: { ajusteId: prestacao.ajusteId, data: { lte: ate } },
+        select: { valor: true, origemConta: contaSel, destinoConta: contaSel },
+      }),
     ]);
 
-    const porChave = new Map<
-      string,
-      { banco: number | null; agencia: string | number | null; conta: string | null; entradas: number; saidas: number; lancamentos: number }
-    >();
+    type Linha = {
+      banco: number | null;
+      agencia: string | number | null;
+      conta: string | null;
+      contaTipo: number;
+      entradas: number;
+      saidas: number;
+      lancamentos: number;
+    };
+    const porChave = new Map<string, Linha>();
+    const declaradas = contas.map((c) => ({ chave: chaveDaConta(c), contaTipo: c.contaTipo }));
 
-    const garantir = (c: { banco: number | null; agencia: string | number | null; conta: string | null }) => {
-      const k = chaveDaConta(c);
+    // A chave é conta **e tipo**: corrente e aplicação têm o mesmo número.
+    const garantir = (
+      c: { banco: number | null; agencia: string | number | null; conta: string | null },
+      tipo: number | null | undefined,
+    ) => {
+      const contaTipo = tipo ?? tipoPresumido(chaveDaConta(c), declaradas);
+      const k = `${chaveDaConta(c)}#${contaTipo}`;
       const atual = porChave.get(k);
       if (atual) return atual;
-      const novo = { banco: c.banco, agencia: c.agencia, conta: c.conta, entradas: 0, saidas: 0, lancamentos: 0 };
+      const novo = { banco: c.banco, agencia: c.agencia, conta: c.conta, contaTipo, entradas: 0, saidas: 0, lancamentos: 0 };
       porChave.set(k, novo);
       return novo;
     };
 
-    for (const c of contas) garantir(c);
+    for (const c of contas) garantir(c, c.contaTipo ?? 1);
 
     for (const r of receitas) {
-      const l = garantir({ banco: r.banco, agencia: r.agencia, conta: r.contaCorrente });
+      const l = garantir({ banco: r.banco, agencia: r.agencia, conta: r.contaCorrente }, r.contaBancaria?.contaTipo);
       l.entradas += Number(r.valor);
       l.lancamentos += 1;
     }
     for (const g of pagamentos) {
-      const l = garantir({ banco: g.banco, agencia: g.agencia, conta: g.contaCorrente });
+      const l = garantir({ banco: g.banco, agencia: g.agencia, conta: g.contaCorrente }, undefined);
       l.saidas += Number(g.valor);
       l.lancamentos += 1;
+    }
+    // A transferência sai de uma conta e entra na outra: não é receita nem
+    // despesa, mas é o que separa o saldo da corrente do da aplicação.
+    for (const t of transferencias) {
+      const o = garantir(t.origemConta, t.origemConta.contaTipo ?? 1);
+      o.saidas += Number(t.valor);
+      o.lancamentos += 1;
+      const d = garantir(t.destinoConta, t.destinoConta.contaTipo ?? 1);
+      d.entradas += Number(t.valor);
+      d.lancamentos += 1;
     }
 
     return [...porChave.values()].map((l) => saldoContabilDaConta(l, l.lancamentos));

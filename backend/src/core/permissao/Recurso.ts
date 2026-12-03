@@ -72,6 +72,9 @@ export const RECURSOS: Recurso[] = [
   { id: 'EXECUCAO_RECEITAS', rotulo: 'Receitas', secao: 'Execução' },
   { id: 'EXECUCAO_DESPESAS', rotulo: 'Despesas (Documentos Fiscais)', secao: 'Execução' },
   { id: 'EXECUCAO_PAGAMENTOS', rotulo: 'Pagamentos', secao: 'Execução' },
+  // Transferência entre contas da parceria (aplicação, resgate). Não é receita
+  // nem despesa, e por isso não cabe no recurso de nenhuma das duas.
+  { id: 'EXECUCAO_TRANSFERENCIAS', rotulo: 'Transferências entre Contas', secao: 'Execução' },
   { id: 'EXECUCAO_GUIAS', rotulo: 'Guias de Recolhimento', secao: 'Execução' },
   { id: 'EXECUCAO_CONCILIACAO', rotulo: 'Conciliação Bancária', secao: 'Execução' },
   // Execução → Técnico. Grava nas linhas do Relatório de Atividades da
