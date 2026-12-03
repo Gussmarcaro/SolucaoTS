@@ -41,6 +41,28 @@ export function chaveDaConta(c: ContaBancariaChave): string {
 }
 
 /**
+ * As duas pontas são a mesma conta?
+ *
+ * **Agência ausente não desempata contra.** O OFX do Banco do Brasil não traz
+ * a agência (o `BRANCHID` vem vazio): o extrato chega como "banco 1, conta
+ * 12345-6", e o ajuste declara "banco 1, agência 1234, conta 12345-6". Exigir
+ * a agência dava "o extrato é de outra conta" para o extrato inteiro — a
+ * mesma conta, com centenas de linhas escondidas (dezembro/2026). Quando um
+ * dos lados não informa a agência, banco e conta decidem; quando os dois
+ * informam, ela continua tendo de bater — agência diferente é outra conta.
+ *
+ * Banco e conta são sempre exigidos: linha sem eles não é de conta nenhuma.
+ */
+export function mesmaConta(a: ContaBancariaChave, b: ContaBancariaChave): boolean {
+  const [bancoA, agA, contaA] = chaveDaConta(a).split('/');
+  const [bancoB, agB, contaB] = chaveDaConta(b).split('/');
+  if (!bancoA || !bancoB || bancoA !== bancoB) return false;
+  if (!digitos(a.conta) || !digitos(b.conta) || contaA !== contaB) return false;
+  const semAgencia = !digitos(a.agencia) || !digitos(b.agencia);
+  return semAgencia || agA === agB;
+}
+
+/**
  * Decide se a linha pertence ao conjunto de contas do ajuste.
  *
  * **Sem contas declaradas, tudo pertence.** Ajuste que não declarou conta
@@ -50,6 +72,5 @@ export function chaveDaConta(c: ContaBancariaChave): string {
  */
 export function ehDoAjuste(linha: ContaBancariaChave, contas: ContaBancariaChave[]): boolean {
   if (!contas.length) return true;
-  const alvo = chaveDaConta(linha);
-  return contas.some((c) => chaveDaConta(c) === alvo);
+  return contas.some((c) => mesmaConta(linha, c));
 }

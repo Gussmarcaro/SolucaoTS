@@ -184,6 +184,16 @@ console.log('\n--- recorte do extrato pelas contas do ajuste ---');
   ];
   ok('com duas contas, casa com qualquer uma', ehDoAjuste(linha({ banco: 341, agencia: '9999', conta: '777777' }), duas));
   ok('e continua recusando a de fora', !ehDoAjuste(linha({ banco: 33, conta: '1' }), duas));
+
+  // O OFX do Banco do Brasil chega sem agência (BRANCHID vazio), e o extrato
+  // inteiro aparecia como "de outra conta" num ajuste que declara a mesma conta.
+  const bb = [{ banco: 1, agencia: '1234', conta: '12345-6' }];
+  ok('extrato sem agência casa pela conta e pelo banco', ehDoAjuste({ banco: 1, agencia: null, conta: '12345-6' }, bb));
+  ok('agência vazia também', ehDoAjuste({ banco: 1, agencia: '', conta: '12345-6' }, bb));
+  ok('cadastro com dígito X na agência (1234-X) casa', ehDoAjuste({ banco: 1, agencia: '1234', conta: '12345-6' }, [{ banco: 1, agencia: '1234-X', conta: '12345-6' }]));
+  ok('sem agência, mas outra conta, não casa', !ehDoAjuste({ banco: 1, agencia: null, conta: '99999-9' }, bb));
+  ok('sem agência, mas outro banco, não casa', !ehDoAjuste({ banco: 341, agencia: null, conta: '12345-6' }, bb));
+  ok('as duas agências informadas e diferentes continuam não casando', !ehDoAjuste({ banco: 1, agencia: '9999', conta: '12345-6' }, bb));
 }
 
 /*

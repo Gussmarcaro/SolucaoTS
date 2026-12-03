@@ -6,7 +6,7 @@ import type { ConciliarDTO, ContaDoExtrato, LinhaExtrato } from '@/application/c
 import type { LancamentoOfx, TipoLancamentoExtrato } from '@/infrastructure/parsers/parseOfx';
 import type { Candidato } from '@/core/conciliacao/sugerir';
 import { paraDataISO, parseDataISO } from '@/shared/datas';
-import { chaveDaConta, type ContaBancariaChave } from '@/core/conciliacao/contas';
+import { mesmaConta, type ContaBancariaChave } from '@/core/conciliacao/contas';
 
 const selecao = {
   id: true,
@@ -59,7 +59,7 @@ function toDomain(row: Row): LinhaExtrato {
  * num extrato bancario.
  */
 const daConta = (alvo: ContaBancariaChave | undefined, lancamento: ContaBancariaChave): boolean =>
-  !alvo || chaveDaConta(alvo) === chaveDaConta(lancamento);
+  !alvo || mesmaConta(alvo, lancamento);
 
 export class PrismaConciliacaoRepository implements IConciliacaoRepository {
   /**
