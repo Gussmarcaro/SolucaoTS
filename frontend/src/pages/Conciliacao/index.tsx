@@ -398,14 +398,21 @@ export function Conciliacao() {
         </div>
       ) : (
         <div className="overflow-x-auto rounded-xl border border-ink-200 dark:border-ink-700">
-          <table className="w-full min-w-[980px] text-sm">
+          {/*
+            `table-fixed`: as larguras são do cabeçalho, não do conteúdo. Sem
+            isso o histórico do banco ("TRANSFERÊNCIA RECEBIDA - 26/02 16:56
+            PREFEITURA…") esticava a coluna e empurrava "Ações" para fora da
+            tela — os botões Conciliar e Ignorar existiam e ninguém os achava.
+            O texto longo é cortado com reticências e aparece inteiro no title.
+          */}
+          <table className="w-full min-w-[980px] table-fixed text-sm">
             <thead className="bg-ink-50/70 text-left text-[11px] uppercase tracking-wide text-ink-400 dark:bg-ink-800/40">
               <tr>
                 <th className="w-28 px-3 py-2 font-medium">Data</th>
                 <th className="px-3 py-2 font-medium">Histórico do banco</th>
                 <th className="w-36 px-3 py-2 text-right font-medium">Valor</th>
-                <th className="px-3 py-2 font-medium">Lançamento no sistema</th>
-                <th className="w-44 px-3 py-2 text-center font-medium">Ações</th>
+                <th className="w-[28%] px-3 py-2 font-medium">Lançamento no sistema</th>
+                <th className="w-52 px-3 py-2 text-center font-medium">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-ink-100 dark:divide-ink-800">

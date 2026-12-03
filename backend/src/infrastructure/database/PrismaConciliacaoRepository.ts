@@ -79,9 +79,45 @@ export class PrismaConciliacaoRepository implements IConciliacaoRepository {
     conta: { banco: number | null; agencia: string | null; conta: string | null },
     lancamentos: LancamentoOfx[],
   ): Promise<{ novas: number; repetidas: number }> {
+    /*
+     * A chave única NÃO basta quando o extrato vem sem agência.
+     *
+     * O OFX do Banco do Brasil não traz `BRANCHID`, então `agencia` é nula —
+     * e no Postgres `NULL` nunca conflita com `NULL`. O `@@unique` deixava
+     * passar a mesma transação a cada reimportação, e o `skipDuplicates` não
+     * tinha o que pular: um extrato reimportado três vezes virou quatro cópias
+     * de cada linha, e só a primeira ganhava sugestão de par.
+     *
+     * Por isso os FITIDs que já existem nesta conta são procurados antes, com
+     * `agencia: null` virando `IS NULL` na consulta, e repetidos dentro do
+     * próprio arquivo também são descartados. A chave única continua valendo
+     * por cima para quem traz a agência.
+     */
+    const clienteId = tenantObrigatorio('LancamentoExtrato');
+    const existentes = new Set(
+      (
+        await prisma.lancamentoExtrato.findMany({
+          where: {
+            clienteId,
+            banco: conta.banco,
+            agencia: conta.agencia ?? null,
+            conta: conta.conta,
+            fitId: { in: [...new Set(lancamentos.map((l) => l.fitId))] },
+          },
+          select: { fitId: true },
+        })
+      ).map((r) => r.fitId),
+    );
+    const vistos = new Set<string>();
+    const novos = lancamentos.filter((l) => {
+      if (existentes.has(l.fitId) || vistos.has(l.fitId)) return false;
+      vistos.add(l.fitId);
+      return true;
+    });
+
     const { count } = await prisma.lancamentoExtrato.createMany({
-      data: lancamentos.map((l) => ({
-        clienteId: tenantObrigatorio('LancamentoExtrato'),
+      data: novos.map((l) => ({
+        clienteId,
         banco: conta.banco,
         agencia: conta.agencia,
         conta: conta.conta,
