@@ -281,6 +281,27 @@ export function Conciliacao() {
       return n;
     });
   }
+  /**
+   * "Marcar todos" vale para o que está **visível** — respeita a busca e o
+   * filtro — e só para o que se pode marcar. É o que faz "buscar 'RENDE FÁCIL'
+   * e marcar todos" funcionar; marcar o que a busca escondeu poria no par
+   * linhas que o usuário não está vendo. Não puxa as sugestões do outro lado,
+   * como o clique numa linha faz: em lote, isso encheria a outra coluna sem
+   * ninguém pedir.
+   */
+  const marcaveisSis = visSis.filter((l) => !l.grupo).map(chaveLanc);
+  const marcaveisExt = visExt.filter((l) => !l.grupo && !l.ignorado).map((l) => l.id);
+  function alternarTodos(ids: string[], sel: Set<string>, set: React.Dispatch<React.SetStateAction<Set<string>>>) {
+    const todos = ids.every((id) => sel.has(id));
+    set((s) => {
+      const n = new Set(s);
+      for (const id of ids) {
+        if (todos) n.delete(id);
+        else n.add(id);
+      }
+      return n;
+    });
+  }
   const limpar = () => {
     setSelExt(new Set());
     setSelSis(new Set());
@@ -525,6 +546,15 @@ export function Conciliacao() {
             busca={buscaSis}
             onBusca={setBuscaSis}
             contagem={`${sisPend.length} pendente(s) · ${lancamentos.length - sisPend.length} conciliado(s)`}
+            todos={
+              podeEditar
+                ? {
+                    marcados: marcaveisSis.filter((k) => selSis.has(k)).length,
+                    total: marcaveisSis.length,
+                    onAlternar: () => alternarTodos(marcaveisSis, selSis, setSelSis),
+                  }
+                : undefined
+            }
           >
             {visSis.length === 0 ? (
               <Vazio>
@@ -566,6 +596,15 @@ export function Conciliacao() {
             busca={buscaExt}
             onBusca={setBuscaExt}
             contagem={`${extPend.length} pendente(s) · ${linhas.filter((l) => l.grupo).length} conciliada(s) · ${linhas.filter((l) => l.ignorado).length} ignorada(s)`}
+            todos={
+              podeEditar
+                ? {
+                    marcados: marcaveisExt.filter((id) => selExt.has(id)).length,
+                    total: marcaveisExt.length,
+                    onAlternar: () => alternarTodos(marcaveisExt, selExt, setSelExt),
+                  }
+                : undefined
+            }
           >
             {linhas.length === 0 ? (
               <Vazio>
@@ -830,6 +869,7 @@ function Coluna(props: {
   busca: string;
   onBusca: (v: string) => void;
   contagem: string;
+  todos?: { marcados: number; total: number; onAlternar: () => void };
   children: React.ReactNode;
 }) {
   return (
@@ -870,8 +910,31 @@ function Coluna(props: {
           </div>
         </div>
       </header>
+      {props.todos && props.todos.total > 0 && <MarcarTodos {...props.todos} />}
       <div className="max-h-[56vh] overflow-y-auto">{props.children}</div>
     </section>
+  );
+}
+
+/** A caixa do cabeçalho: cheia, vazia ou parcial (o traço do `indeterminate`). */
+function MarcarTodos({ marcados, total, onAlternar }: { marcados: number; total: number; onAlternar: () => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const todos = marcados === total;
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = marcados > 0 && !todos;
+  }, [marcados, todos]);
+  return (
+    <label className="flex cursor-pointer items-center gap-2 border-b border-l-4 border-ink-100 border-l-transparent bg-ink-50/60 px-3 py-1.5 text-xs text-ink-600 dark:border-ink-800 dark:bg-ink-800/30 dark:text-ink-300">
+      <input
+        ref={ref}
+        type="checkbox"
+        checked={todos}
+        onChange={onAlternar}
+        className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500"
+      />
+      {todos ? 'Desmarcar' : 'Marcar'} todos os {total} visíveis
+      {marcados > 0 && !todos && <span className="text-ink-400">· {marcados} marcado(s)</span>}
+    </label>
   );
 }
 
