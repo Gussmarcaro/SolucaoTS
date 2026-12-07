@@ -1,5 +1,5 @@
 import { useAjusteExecucao } from '@/contexts/AjusteExecucaoContext';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -279,17 +279,68 @@ export function DespesaForm({
     !!credorEscolhido &&
     apenasDigitos(contratoEscolhido.credorDocumento) !== apenasDigitos(credorEscolhido.documento);
 
-  const dicaContrato = contratoEscolhido
-    ? credorDivergente
-      ? `Atenção: o contrato é de ${contratoEscolhido.credorNome}, e o credor desta nota é outro.`
-      : `Vigência ${dataBr(contratoEscolhido.vigenciaInicio)} a ${contratoEscolhido.vigenciaFim ? dataBr(contratoEscolhido.vigenciaFim) : 'indeterminada'} · ${formatarMoeda(contratoEscolhido.valorMontante)}`
-    : 'Vem de Cadastro → Contratos.';
+  /** O fornecedor do cadastro que é o credor do contrato — casado pelos dígitos do documento. */
+  function fornecedorDoContrato(c: Contrato | null): Fornecedor | null {
+    if (!c) return null;
+    const doc = apenasDigitos(c.credorDocumento);
+    return fornecedores.find((f) => apenasDigitos(f.documento) === doc) ?? null;
+  }
+  const credorDoContrato = fornecedorDoContrato(contratoEscolhido);
 
-  /** Escolher o contrato copia o número para a nota — fotografia, como o credor. */
+  const vigenciaContrato = contratoEscolhido
+    ? `Vigência ${dataBr(contratoEscolhido.vigenciaInicio)} a ${contratoEscolhido.vigenciaFim ? dataBr(contratoEscolhido.vigenciaFim) : 'indeterminada'} · ${formatarMoeda(contratoEscolhido.valorMontante)}`
+    : '';
+
+  const dicaContrato: ReactNode = !contratoEscolhido ? (
+    'Vem de Cadastro → Contratos.'
+  ) : credorDivergente ? (
+    <>
+      Atenção: o contrato é de {contratoEscolhido.credorNome}, e o credor desta nota é outro.{' '}
+      {credorDoContrato && (
+        <button
+          type="button"
+          onClick={() => setCredorId(credorDoContrato.id)}
+          className="font-semibold text-brand-600 underline hover:text-brand-700 dark:text-brand-400"
+        >
+          Usar o credor do contrato
+        </button>
+      )}
+    </>
+  ) : !folha && !credorDoContrato ? (
+    `O credor do contrato (${contratoEscolhido.credorNome}) não está entre os fornecedores ativos — cadastre-o para lançar a nota.`
+  ) : (
+    vigenciaContrato
+  );
+
+  /*
+   * Escolher o contrato traz o credor e a descrição.
+   *
+   * O contrato já diz quem é o credor e o que foi contratado; pedir os dois de
+   * novo é convidar a nota a divergir do contrato que ela diz cumprir.
+   *
+   * **Só preenche o que está em branco**, ou o que o contrato anterior tinha
+   * preenchido. Sobrescrever o credor que a pessoa escolheu esconderia
+   * justamente a divergência que o aviso existe para mostrar — e ali há um
+   * botão para adotar o do contrato, se for engano. Já a descrição que ainda
+   * é o objeto do contrato anterior acompanha a troca: ninguém a digitou.
+   */
   function escolherContrato(id: string) {
+    const anterior = contratoEscolhido;
     setContratoFirmadoId(id);
-    const c = contratos.find((x) => x.id === id);
+    const c = contratos.find((x) => x.id === id) ?? null;
     setContratoNumero(c ? c.numero : '');
+    if (!c) return;
+
+    const fornecedor = fornecedorDoContrato(c);
+    const credorDoAnterior = fornecedorDoContrato(anterior);
+    if (!folha && fornecedor && (!credorId || credorId === credorDoAnterior?.id)) {
+      setCredorId(fornecedor.id);
+    }
+
+    const atual = descricao.trim();
+    if (!atual || (anterior && atual === anterior.objeto.trim())) {
+      setDescricao(c.objeto);
+    }
   }
 
   /*
