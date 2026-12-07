@@ -4,9 +4,10 @@ export type TipoAnexo =
   | 'DOCUMENTO_FISCAL'
   | 'RECIBO'
   | 'DOCUMENTO_AUXILIAR'
-  | 'COMPROVANTE_PAGAMENTO';
+  | 'COMPROVANTE_PAGAMENTO'
+  | 'CONTRATO';
 
-export type DonoAnexo = 'DESPESA' | 'PAGAMENTO';
+export type DonoAnexo = 'DESPESA' | 'PAGAMENTO' | 'CONTRATO';
 
 export interface Anexo {
   id: string;
@@ -23,8 +24,13 @@ export interface Anexo {
  * as raízes. Endereçá-lo pela nota (ou pelo pagamento) é o que força o servidor
  * a conferir a propriedade antes de entregar o arquivo.
  */
-const base = (dono: DonoAnexo, donoId: string) =>
-  `${dono === 'DESPESA' ? '/despesas' : '/pagamentos'}/${donoId}/anexos`;
+const PREFIXO: Record<DonoAnexo, string> = {
+  DESPESA: '/despesas',
+  PAGAMENTO: '/pagamentos',
+  CONTRATO: '/contratos',
+};
+
+const base = (dono: DonoAnexo, donoId: string) => `${PREFIXO[dono]}/${donoId}/anexos`;
 
 export const anexosApi = {
   listar: async (dono: DonoAnexo, donoId: string): Promise<Anexo[]> => {

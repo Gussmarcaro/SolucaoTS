@@ -133,6 +133,13 @@ routes.post('/pagamentos/:id/anexos', exigirPermissao('EXECUCAO_PAGAMENTOS'), up
 routes.get('/pagamentos/:id/anexos/:anexoId', exigirPermissao('EXECUCAO_PAGAMENTOS'), (req, res, next) => anexos.baixar('PAGAMENTO', req, res, next));
 routes.delete('/pagamentos/:id/anexos/:anexoId', exigirPermissao('EXECUCAO_PAGAMENTOS'), (req, res, next) => anexos.excluir('PAGAMENTO', req, res, next));
 
+// O contrato assinado. O roteador de `/contratos` não tem rota em
+// `/:id/anexos` e deixa a requisição passar até aqui.
+routes.get('/contratos/:id/anexos', exigirPermissao('CADASTRO_CONTRATOS'), (req, res, next) => anexos.listar('CONTRATO', req, res, next));
+routes.post('/contratos/:id/anexos', exigirPermissao('CADASTRO_CONTRATOS'), uploadAnexo, (req, res, next) => anexos.enviar('CONTRATO', req, res, next));
+routes.get('/contratos/:id/anexos/:anexoId', exigirPermissao('CADASTRO_CONTRATOS'), (req, res, next) => anexos.baixar('CONTRATO', req, res, next));
+routes.delete('/contratos/:id/anexos/:anexoId', exigirPermissao('CADASTRO_CONTRATOS'), (req, res, next) => anexos.excluir('CONTRATO', req, res, next));
+
 // Contas bancárias do órgão — o cadastro de onde o Ajuste escolhe e onde a
 // conciliação reconhece o extrato.
 const contas = new ContaBancariaController();

@@ -16,6 +16,8 @@ import { atualizarContrato, criarContrato } from '@/services/contratos.service';
 import { extrairCodigoErro, extrairMensagemErro } from '@/services/http';
 import type { Fornecedor } from '@/types/fornecedor';
 import type { Contrato, ContratoPayload } from '@/types/contrato';
+import { Anexos, enviarPendentes, type AnexoPendente } from '@/components/ui/Anexos';
+import type { TipoAnexo } from '@/services/anexos.service';
 
 interface Props {
   contrato?: Contrato | null;
@@ -31,6 +33,12 @@ const NATUREZAS = [
   'Locação',
   'Outros',
 ];
+
+/**
+ * O contrato assinado e o que vier junto dele (aditivo, proposta, termo de
+ * referência). Espelha `TIPOS_POR_DONO.CONTRATO` do backend.
+ */
+export const TIPOS_ANEXO_CONTRATO: TipoAnexo[] = ['CONTRATO', 'DOCUMENTO_AUXILIAR'];
 
 /** O credor gravado que não está entre os fornecedores ativos. */
 const PRESERVADO = '__gravado__';
@@ -58,7 +66,17 @@ function estadoInicial(c?: Contrato | null): Campos {
 }
 
 export function ContratoForm({ contrato, onSuccess, onCancel }: Props) {
-  const editando = !!contrato;
+  /**
+   * O id do contrato criado nesta janela, quando o arquivo não subiu.
+   *
+   * O contrato já existe; sem isto, o segundo clique em Salvar criaria outro —
+   * e o servidor responderia "duplicado" sobre o registro que a própria tela
+   * acabou de gravar. Com ele, a tela passa a editar o que nasceu.
+   */
+  const [idSalvo, setIdSalvo] = useState<string | null>(null);
+  const idContrato = contrato?.id ?? idSalvo ?? undefined;
+  const editando = !!idContrato;
+  const [pendentes, setPendentes] = useState<AnexoPendente[]>([]);
   const [form, setForm] = useState<Campos>(() => estadoInicial(contrato));
   const [erros, setErros] = useState<Partial<Record<keyof Campos, string>>>({});
   const [alerta, setAlerta] = useState<string | null>(null);
@@ -195,8 +213,27 @@ export function ContratoForm({ contrato, onSuccess, onCancel }: Props) {
 
     setSalvando(true);
     try {
-      if (editando) await atualizarContrato(contrato!.id, payload);
-      else await criarContrato(payload);
+      if (idContrato) {
+        await atualizarContrato(idContrato, payload);
+        onSuccess();
+        return;
+      }
+      const criado = await criarContrato(payload);
+      if (pendentes.length) {
+        const { falhas } = await enviarPendentes('CONTRATO', criado.id, pendentes);
+        if (falhas.length) {
+          // O contrato foi gravado, e a tela não pode dizer o contrário. Fica
+          // aberta apontando para ele, com os anexos no modo normal.
+          setIdSalvo(criado.id);
+          setPendentes([]);
+          setAlerta(
+            `O contrato foi salvo, mas ${falhas.length} arquivo(s) não subiram ` +
+              `(${falhas.map((f) => `${f.pendente.arquivo.name}: ${f.motivo}`).join('; ')}). ` +
+              'Anexe de novo abaixo.',
+          );
+          return;
+        }
+      }
       onSuccess();
     } catch (error) {
       const codigo = extrairCodigoErro(error);
@@ -302,9 +339,25 @@ export function ContratoForm({ contrato, onSuccess, onCancel }: Props) {
           </div>
         </div>
 
+        {/* O contrato assinado. Num cadastro novo o arquivo é escolhido antes e
+            sobe ao salvar — mandar salvar e voltar empurraria o PDF para
+            "depois", que é quando a fiscalização pede e ninguém o acha. */}
+        <div className="rounded-xl border border-ink-200 p-4 dark:border-ink-700">
+          <h3 className="mb-3 text-sm font-semibold text-ink-800 dark:text-ink-100">Arquivos do contrato</h3>
+          <Anexos
+            dono="CONTRATO"
+            donoId={idContrato}
+            tipos={TIPOS_ANEXO_CONTRATO}
+            pendentes={pendentes}
+            onPendentes={setPendentes}
+          />
+        </div>
+
         <div className="flex items-center justify-end gap-2 pt-2">
-          <Button type="button" variant="secondary" onClick={onCancel} disabled={salvando}>
-            Cancelar
+          {/* Depois que o contrato nasceu, "Cancelar" já não cancela nada: fecha
+              e recarrega a grade, para ele aparecer lá. */}
+          <Button type="button" variant="secondary" onClick={idSalvo ? onSuccess : onCancel} disabled={salvando}>
+            {idSalvo ? 'Fechar' : 'Cancelar'}
           </Button>
           <Button type="submit" disabled={salvando}>
             {salvando && <Loader2 className="h-4 w-4 animate-spin" />}

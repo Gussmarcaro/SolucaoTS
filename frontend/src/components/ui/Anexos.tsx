@@ -8,6 +8,7 @@ export const TIPO_ANEXO_LABEL: Record<TipoAnexo, string> = {
   RECIBO: 'Recibo',
   DOCUMENTO_AUXILIAR: 'Documento Auxiliar',
   COMPROVANTE_PAGAMENTO: 'Comprovante de Pagamento',
+  CONTRATO: 'Contrato assinado',
 };
 
 const tamanhoLegivel = (b: number) =>
@@ -273,7 +274,7 @@ export function Anexos({
               Fechar sem salvar descarta a escolha.
             </>
           ) : (
-            'PDF ou imagem (JPG, PNG), até 5 MB cada. O envio acontece ao salvar o lançamento.'
+            'PDF ou imagem (JPG, PNG), até 5 MB cada. O envio acontece ao salvar.'
           )}
         </p>
       </div>

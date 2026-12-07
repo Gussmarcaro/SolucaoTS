@@ -1,4 +1,6 @@
+import { Anexos } from '@/components/ui/Anexos';
 import { Autoria } from '@/components/ui/Autoria';
+import { TIPOS_ANEXO_CONTRATO } from './ContratoForm';
 import { Badge } from '@/components/ui/Badge';
 import { dataBr, formatarMoeda, mascaraCpfCnpj } from '@/lib/masks';
 import type { Contrato } from '@/types/contrato';
@@ -41,6 +43,13 @@ export function ContratoView({ contrato }: { contrato: Contrato }) {
           <Campo label="Objeto" valor={contrato.objeto} />
         </div>
       </dl>
+
+      {/* Quem só consulta é quem mais procura o contrato assinado — e não abre
+          o formulário de edição para isso. */}
+      <div>
+        <h4 className="mb-2 text-xs font-medium uppercase tracking-wider text-ink-400">Arquivos</h4>
+        <Anexos dono="CONTRATO" donoId={contrato.id} tipos={TIPOS_ANEXO_CONTRATO} somenteLeitura />
+      </div>
 
       <Autoria entidade="ContratoFirmado" id={contrato.id} />
     </div>

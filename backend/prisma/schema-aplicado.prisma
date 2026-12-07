@@ -497,6 +497,7 @@ model ContratoFirmado {
 
   cliente           Cliente           @relation(fields: [clienteId], references: [id])
   documentosFiscais DocumentoFiscal[]
+  anexos            Anexo[]
 
   // Por órgão, não global: o contrato "001/2025" com o mesmo fornecedor existe
   // legitimamente em duas prefeituras, e a numeração é de quem contrata.
@@ -1773,6 +1774,7 @@ enum TipoAnexo {
   RECIBO
   DOCUMENTO_AUXILIAR // laudo, parecer, relatório
   COMPROVANTE_PAGAMENTO
+  CONTRATO // o instrumento assinado (e aditivos, se quiserem juntar)
 }
 
 /// Os arquivos da despesa e do pagamento.
@@ -1795,6 +1797,7 @@ model Anexo {
   tipo              TipoAnexo
   documentoFiscalId String?   @db.Uuid
   pagamentoId       String?   @db.Uuid
+  contratoFirmadoId String?   @db.Uuid
   nome              String
   tamanho           Int
   conteudo          Bytes?
@@ -1804,9 +1807,11 @@ model Anexo {
 
   documentoFiscal DocumentoFiscal? @relation(fields: [documentoFiscalId], references: [id], onDelete: Cascade)
   pagamento       Pagamento?       @relation(fields: [pagamentoId], references: [id], onDelete: Cascade)
+  contratoFirmado ContratoFirmado? @relation(fields: [contratoFirmadoId], references: [id], onDelete: Cascade)
 
   @@index([documentoFiscalId])
   @@index([pagamentoId])
+  @@index([contratoFirmadoId])
 }
 
 /// As retenções de uma nota, uma linha por tributo.

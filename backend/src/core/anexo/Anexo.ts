@@ -3,17 +3,19 @@ export type TipoAnexo =
   | 'DOCUMENTO_FISCAL'
   | 'RECIBO'
   | 'DOCUMENTO_AUXILIAR'
-  | 'COMPROVANTE_PAGAMENTO';
+  | 'COMPROVANTE_PAGAMENTO'
+  | 'CONTRATO';
 
 export const TIPOS_ANEXO: TipoAnexo[] = [
   'DOCUMENTO_FISCAL',
   'RECIBO',
   'DOCUMENTO_AUXILIAR',
   'COMPROVANTE_PAGAMENTO',
+  'CONTRATO',
 ];
 
 /** A que lançamento o anexo pertence. */
-export type DonoAnexo = 'DESPESA' | 'PAGAMENTO';
+export type DonoAnexo = 'DESPESA' | 'PAGAMENTO' | 'CONTRATO';
 
 /**
  * Quais papéis cabem em cada dono.
@@ -26,6 +28,9 @@ export type DonoAnexo = 'DESPESA' | 'PAGAMENTO';
 export const TIPOS_POR_DONO: Record<DonoAnexo, TipoAnexo[]> = {
   DESPESA: ['DOCUMENTO_FISCAL', 'RECIBO', 'DOCUMENTO_AUXILIAR'],
   PAGAMENTO: ['COMPROVANTE_PAGAMENTO'],
+  // O instrumento assinado, e o que vier junto dele: aditivo, proposta,
+  // termo de referência.
+  CONTRATO: ['CONTRATO', 'DOCUMENTO_AUXILIAR'],
 };
 
 /** Metadados do anexo — sem o conteúdo, que nunca entra numa listagem. */

@@ -782,6 +782,7 @@ A importação de OFX respondia **500** com `tenantObrigatorio` recusando gravar
 - **Falha no envio não desfaz o lançamento**, e a tela não diz que desfez. `enviarPendentes` **devolve** as falhas em vez de lançar: o registro está gravado, e uma exceção faria a tela parecer que nada foi salvo. O formulário fica aberto já **apontando para o registro criado** (`idSalvo`), com os anexos no modo normal para tentar de novo.
 - **`idSalvo` existe por causa de um caso estreito e caro:** sem ele, o segundo clique em Salvar depois de uma falha de upload criaria um pagamento **duplicado** — dois registros do mesmo dinheiro, que é o erro que ninguém percebe olhando. Pelo mesmo motivo o botão "Cancelar" vira **"Fechar"** e recarrega a grade: depois que o pagamento nasceu, cancelar já não cancela nada.
 - Os envios são **em série**, não em paralelo: um lote de dez anexos simultâneos é exatamente a rajada que o teto de 300 req/min existe para conter.
+- **O Contrato também é dono de anexo** (`Anexo.contratoFirmadoId`, papéis `CONTRATO` e `DOCUMENTO_AUXILIAR`), com o mesmo componente e a escolha antecipada no cadastro novo. A guarda do dono é o `buscar` do contrato — `ContratoFirmado` é raiz de tenant. Os arquivos aparecem também em **Visualizar** (só leitura): quem consulta é quem mais procura o contrato assinado. Coberto por `tests/anexoContrato.test.ts`, inclusive o órgão vizinho recebendo 404 pelo id.
 
 ### Cadastrar o credor e pagar, sem sair do lançamento
 

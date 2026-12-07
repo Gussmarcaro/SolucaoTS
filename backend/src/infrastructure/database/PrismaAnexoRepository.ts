@@ -12,7 +12,11 @@ import type { Anexo, ArquivoAnexo, DonoAnexo, TipoAnexo } from '@/core/anexo/Ane
  * passa por ele.
  */
 const onde = (dono: DonoAnexo, donoId: string) =>
-  dono === 'DESPESA' ? { documentoFiscalId: donoId } : { pagamentoId: donoId };
+  dono === 'DESPESA'
+    ? { documentoFiscalId: donoId }
+    : dono === 'PAGAMENTO'
+      ? { pagamentoId: donoId }
+      : { contratoFirmadoId: donoId };
 
 const selecao = { id: true, tipo: true, nome: true, tamanho: true, enviadoEm: true };
 

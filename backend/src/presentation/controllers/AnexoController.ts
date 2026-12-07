@@ -6,6 +6,8 @@ import { PagamentoUseCases } from '@/application/pagamento/PagamentoUseCases';
 import { PrismaDocumentoFiscalRepository } from '@/infrastructure/database/PrismaDocumentoFiscalRepository';
 import { PrismaPagamentoRepository } from '@/infrastructure/database/PrismaPagamentoRepository';
 import { PrismaPrestacaoRepository } from '@/infrastructure/database/PrismaPrestacaoRepository';
+import { GerenciarContratoUseCase } from '@/application/contrato/GerenciarContratoUseCase';
+import { PrismaContratoRepository } from '@/infrastructure/database/PrismaContratoRepository';
 import { BusinessError } from '@/shared/errors';
 import type { DonoAnexo } from '@/core/anexo/Anexo';
 
@@ -15,6 +17,7 @@ const despesas = new DocumentoFiscalUseCases(
   new PrismaPrestacaoRepository(),
 );
 const pagamentos = new PagamentoUseCases(new PrismaPagamentoRepository(), new PrismaPrestacaoRepository());
+const contratos = new GerenciarContratoUseCase(new PrismaContratoRepository());
 
 /**
  * O nome do arquivo como o usuário o vê — ver `AjusteController`.
@@ -25,7 +28,7 @@ const pagamentos = new PagamentoUseCases(new PrismaPagamentoRepository(), new Pr
 const nomeOriginal = (nome: string) => Buffer.from(nome, 'latin1').toString('utf8');
 
 /**
- * Anexos da despesa e do pagamento.
+ * Anexos da despesa, do pagamento e do contrato.
  *
  * **Toda rota confere o dono antes de tocar no anexo.** `Anexo` é filho, e o
  * recorte por órgão alcança só as raízes: sem passar pela nota (ou pelo
@@ -35,7 +38,9 @@ const nomeOriginal = (nome: string) => Buffer.from(nome, 'latin1').toString('utf
  */
 async function garantirDono(dono: DonoAnexo, donoId: string) {
   if (dono === 'DESPESA') await despesas.garantirDoOrgao(donoId);
-  else await pagamentos.garantirDoOrgao(donoId);
+  else if (dono === 'PAGAMENTO') await pagamentos.garantirDoOrgao(donoId);
+  // ContratoFirmado é raiz de tenant: o buscar já sai recortado pelo órgão.
+  else await contratos.buscar(donoId);
 }
 
 export class AnexoController {
