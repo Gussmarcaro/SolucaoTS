@@ -1,4 +1,10 @@
 import { despesasDoPeriodo, type TotaisDespesas } from '@/core/relatorio/despesasPeriodo';
+import {
+  contasAPagar,
+  type Conta,
+  type FiltroSituacao,
+  type TotaisContas,
+} from '@/core/relatorio/contasAPagar';
 import { BusinessError } from '@/shared/errors';
 
 /** Data ISO — o formato que os campos de data da tela enviam. */
@@ -177,6 +183,60 @@ export interface ReceitasPorTipo {
   valor: number;
 }
 
+
+/** O recorte do Contas a Pagar: janela de **vencimento**, e a situação. */
+export interface FiltroContasAPagar {
+  /** `YYYY-MM-DD`. Vazio = sem limite inferior. */
+  de?: string;
+  /** `YYYY-MM-DD`. Vazio = sem limite superior. */
+  ate?: string;
+  ajusteId?: string;
+  situacao?: string;
+  /** Lista as notas **sem** vencimento informado, no lugar da janela. */
+  semVencimento?: boolean;
+  /** A data de referência para vencida. Ausente = hoje em São Paulo. */
+  hoje?: string;
+}
+
+/** A nota como o banco a entrega para o Contas a Pagar. */
+export interface NotaAPagar {
+  id: string;
+  ajusteId: string | null;
+  codigoAjuste: string | null;
+  numero: string;
+  tipoDocumento: string | null;
+  folhaPagamento: boolean;
+  rateada: boolean;
+  credorNome: string | null;
+  credorTipoDoc: string;
+  credorNumeroDoc: string;
+  descricao: string;
+  dataEmissao: string;
+  dataVencimento: string | null;
+  /** O líquido (bruto − retenções), ou a parcela dele no recorte. */
+  valorDevido: number;
+  pagamentos: { data: string; valor: number }[];
+}
+
+export type ContaAPagar = Omit<NotaAPagar, 'pagamentos' | 'valorDevido' | 'dataVencimento'> & Conta;
+
+export interface RelatorioContasAPagar {
+  hoje: string;
+  contas: ContaAPagar[];
+  totais: TotaisContas;
+  /**
+   * O que fica **fora** da janela e não pode sumir de vista.
+   *
+   * "O que pago semana que vem?" não pode esconder o que já venceu e ninguém
+   * pagou — e a nota sem vencimento não aparece em janela nenhuma. Os dois
+   * números vão junto de qualquer consulta, para a tela avisar.
+   */
+  fora: {
+    vencidas: { quantidade: number; saldo: number };
+    semVencimento: { quantidade: number; saldo: number };
+  };
+}
+
 export interface IRelatorioRepository {
   execucao(filtro: FiltroRelatorio): Promise<LinhaExecucao[]>;
   repasses(filtro: FiltroRelatorio): Promise<LinhaRepasse[]>;
@@ -195,6 +255,16 @@ export interface IRelatorioRepository {
   notasDoPeriodo(filtro: FiltroPeriodo): Promise<NotaCrua[]>;
   /** Receitas recebidas no período, somadas por tipo. */
   receitasDoPeriodo(filtro: FiltroPeriodo): Promise<ReceitasPorTipo[]>;
+  /**
+   * Notas por vencimento: na janela (limites opcionais) ou, com
+   * `semVencimento`, as que não têm vencimento informado.
+   */
+  notasAPagar(filtro: {
+    ajusteId?: string;
+    de?: string;
+    ate?: string;
+    semVencimento?: boolean;
+  }): Promise<NotaAPagar[]>;
 }
 
 /** Atraso a partir do qual a linha merece destaque na tela. */
@@ -365,6 +435,64 @@ export class RelatorioUseCases {
   }
 
   /**
+   * Contas a pagar — pela data de **vencimento** da nota.
+   *
+   * A janela é opcional nas duas pontas: "vencidas" é só o \`ate\`, "tudo que
+   * vence daqui para a frente" é só o \`de\`. A classificação (paga, vencida,
+   * vence hoje, a vencer) fica no core, pura.
+   *
+   * As vencidas em aberto e as sem vencimento vêm **sempre**, à parte, mesmo
+   * quando a janela não as alcança: são as duas formas de uma conta sumir
+   * do relatório sem ter sido paga.
+   */
+  async contasAPagar(filtro: FiltroContasAPagar): Promise<RelatorioContasAPagar> {
+    const de = (filtro.de ?? '').trim() || undefined;
+    const ate = (filtro.ate ?? '').trim() || undefined;
+    for (const d of [de, ate])
+      if (d !== undefined && !ISO.test(d))
+        throw new BusinessError('Informe as datas de vencimento no formato AAAA-MM-DD.');
+    if (de && ate && ate < de) throw new BusinessError('A data final é anterior à inicial.');
+
+    const hoje = filtro.hoje && ISO.test(filtro.hoje) ? filtro.hoje : hojeEmSaoPaulo();
+    const situacao: FiltroSituacao =
+      filtro.situacao === 'PAGAS' || filtro.situacao === 'TODAS' ? filtro.situacao : 'ABERTAS';
+    const ajusteId = filtro.ajusteId?.trim() || undefined;
+    const semVencimento = filtro.semVencimento === true;
+
+    const [notas, vencidasBrutas, semVencBrutas] = await Promise.all([
+      this.repo.notasAPagar({ ajusteId, de, ate, semVencimento }),
+      this.repo.notasAPagar({ ajusteId, ate: ontem(hoje) }),
+      semVencimento ? Promise.resolve(null) : this.repo.notasAPagar({ ajusteId, semVencimento: true }),
+    ]);
+
+    const { contas, totais } = contasAPagar(notas, hoje, situacao);
+    const porId = new Map(notas.map((n) => [n.id, n]));
+
+    const resumo = (lista: NotaAPagar[]) => {
+      const abertas = contasAPagar(lista, hoje, 'ABERTAS').totais;
+      return {
+        quantidade: Object.values(abertas.quantidade).reduce((s, q) => s + q, 0),
+        saldo: abertas.saldo,
+      };
+    };
+
+    return {
+      hoje,
+      contas: contas.flatMap((c) => {
+        const n = porId.get(c.id);
+        if (!n) return [];
+        const { pagamentos: _p, valorDevido: _v, dataVencimento: _d, ...resto } = n;
+        return [{ ...resto, ...c }];
+      }),
+      totais,
+      fora: {
+        vencidas: resumo(vencidasBrutas),
+        semVencimento: resumo(semVencBrutas ?? notas),
+      },
+    };
+  }
+
+  /**
    * O período é **obrigatório**, e recusado quando inválido.
    *
    * Sem ele a consulta varreria o órgão inteiro para responder a uma pergunta
@@ -378,4 +506,21 @@ export class RelatorioUseCases {
     if (ate < de) throw new BusinessError('A data final do período é anterior à inicial.');
     return { de, ate, ajusteId: filtro.ajusteId?.trim() || undefined };
   }
+}
+
+/**
+ * A data de hoje **em São Paulo**.
+ *
+ * `toISOString` devolve o dia em UTC, e depois das 21h ele já é amanhã: a
+ * nota que vence hoje apareceria como vencida à noite.
+ */
+export function hojeEmSaoPaulo(agora: Date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(agora);
+}
+
+/** O dia anterior a uma data ISO. */
+function ontem(iso: string): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
 }

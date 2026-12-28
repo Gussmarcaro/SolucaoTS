@@ -346,6 +346,10 @@ routes.get('/relatorios/despesas', exigirPermissao('RELATORIOS'), (req, res, nex
 routes.get('/relatorios/fornecedores', exigirPermissao('RELATORIOS'), (req, res, next) =>
   relatorios.fornecedores(req, res, next),
 );
+// Contas a pagar: as notas pelo vencimento — o que pagar esta semana, no mês.
+routes.get('/relatorios/contas-a-pagar', exigirPermissao('RELATORIOS'), (req, res, next) =>
+  relatorios.contasAPagar(req, res, next),
+);
 
 // Alertas do sino — prazos legais e pendências, calculados a cada consulta.
 const alertas = new AlertaController();

@@ -63,4 +63,23 @@ export class RelatorioController {
       return next(e);
     }
   }
+
+  /** Contas a pagar, pela data de vencimento das notas. */
+  async contasAPagar(req: Request, res: Response, next: NextFunction) {
+    try {
+      const q = (k: string) => (typeof req.query[k] === 'string' ? (req.query[k] as string) : undefined);
+      return res.json(
+        await casos.contasAPagar({
+          de: q('de'),
+          ate: q('ate'),
+          ajusteId: q('ajusteId'),
+          situacao: q('situacao'),
+          semVencimento: q('semVencimento') === 'true',
+          hoje: q('hoje'),
+        }),
+      );
+    } catch (e) {
+      return next(e);
+    }
+  }
 }

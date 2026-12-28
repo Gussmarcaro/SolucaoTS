@@ -26,6 +26,7 @@ const COLUNAS: ColunaDef[] = [
   { key: 'acoes', label: 'Ações', width: 110, minWidth: 100, align: 'center', movivel: false },
   { key: 'numero', label: 'Nº', width: 120, sortKey: 'numero' },
   { key: 'emissao', label: 'Emissão', width: 120, sortKey: 'dataEmissao' },
+  { key: 'vencimento', label: 'Vencimento', width: 120, sortKey: 'dataVencimento' },
   { key: 'credor', label: 'Credor', width: 280, sortKey: 'credor' },
   { key: 'descricao', label: 'Descrição', width: 260, sortKey: 'descricao' },
   { key: 'categoria', label: 'Categoria AUDESP', width: 240 },
@@ -130,6 +131,7 @@ export function Despesas() {
         valorOrdenacao={(campo, d) => {
           if (campo === 'numero') return d.numero;
           if (campo === 'dataEmissao') return d.dataEmissao;
+          if (campo === 'dataVencimento') return d.dataVencimento ?? null;
           if (campo === 'credor') return d.credorNome || d.credorNumeroDoc;
           if (campo === 'descricao') return d.descricao;
           if (campo === 'valorBruto') return d.valorBruto;
@@ -156,6 +158,12 @@ export function Despesas() {
               );
             case 'emissao':
               return <span className="block truncate tabular-nums text-ink-600 dark:text-ink-300">{dataBr(d.dataEmissao)}</span>;
+            case 'vencimento':
+              return (
+                <span className="block truncate tabular-nums text-ink-600 dark:text-ink-300">
+                  {d.dataVencimento ? dataBr(d.dataVencimento) : '—'}
+                </span>
+              );
             case 'credor':
               return (
                 <span className="block truncate text-ink-700 dark:text-ink-200" title={d.credorNome ?? ''}>

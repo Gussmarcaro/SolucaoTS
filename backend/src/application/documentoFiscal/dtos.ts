@@ -18,6 +18,8 @@ export interface DocumentoFiscalDTO {
   contratoId?: string | null;
   descricao: string;
   dataEmissao: string;
+  /** `YYYY-MM-DD`. Ausente = não mexe no que está gravado; `null`/vazio = apaga. */
+  dataVencimento?: string | null;
   estadoEmissor?: number | string | null;
   valorBruto: number | string;
   valorEncargos?: number | string | null;
@@ -46,6 +48,8 @@ export interface DadosDocumentoFiscal {
   contratoId: string | null;
   descricao: string;
   dataEmissao: Date;
+  /** `undefined` preserva o gravado — ver `validar`. */
+  dataVencimento?: Date | null;
   estadoEmissor: number | null;
   valorBruto: number;
   valorEncargos: number;

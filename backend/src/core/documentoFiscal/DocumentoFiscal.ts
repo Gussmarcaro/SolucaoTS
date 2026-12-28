@@ -64,6 +64,8 @@ export interface DocumentoFiscal {
   contratoId: string | null;
   descricao: string;
   dataEmissao: string; // 'YYYY-MM-DD'
+  /** Quando a nota vence (`YYYY-MM-DD`). Nulo nas notas sem vencimento informado. */
+  dataVencimento: string | null;
   estadoEmissor: number | null;
   valorBruto: number;
   valorEncargos: number; // >= 0 e < valorBruto — é o valor_encargos do envio

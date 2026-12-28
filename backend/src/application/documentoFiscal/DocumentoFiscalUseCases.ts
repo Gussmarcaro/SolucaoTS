@@ -66,6 +66,30 @@ function validar(input: DocumentoFiscalDTO): DadosDocumentoFiscal {
     throw new BusinessError('Data de emissão inválida.');
   }
 
+  /*
+   * O vencimento — o que dirige o Contas a Pagar.
+   *
+   * **Ausente preserva, vazio apaga.** Há mais de um formulário que grava a
+   * nota (a Despesa da Execução e a aba da prestação), e nem todos mostram o
+   * campo: um formulário que não o conhece não pode apagá-lo ao salvar outra
+   * coisa. Por isso `undefined` passa adiante e o Prisma não toca na coluna.
+   *
+   * Vencer antes de ser emitida não existe — é data digitada trocada, e
+   * aceitá-la faria a nota nascer "vencida" no relatório.
+   */
+  let dataVencimento: Date | null | undefined;
+  if (input.dataVencimento === undefined) dataVencimento = undefined;
+  else if (!input.dataVencimento) dataVencimento = null;
+  else {
+    try {
+      dataVencimento = parseDataISO(input.dataVencimento);
+    } catch {
+      throw new BusinessError('Data de vencimento inválida.');
+    }
+    if (dataVencimento < dataEmissao)
+      throw new BusinessError('A data de vencimento não pode ser anterior à data de emissão.');
+  }
+
   const valorBruto = num(input.valorBruto);
   if (valorBruto == null || valorBruto <= 0) throw new BusinessError('Valor bruto inválido.');
   const encargosInformados = num(input.valorEncargos) ?? 0;
@@ -175,6 +199,7 @@ function validar(input: DocumentoFiscalDTO): DadosDocumentoFiscal {
     contratoId: input.contratoId?.trim() || null,
     descricao,
     dataEmissao,
+    dataVencimento,
     estadoEmissor: num(input.estadoEmissor),
     valorBruto,
     valorEncargos,

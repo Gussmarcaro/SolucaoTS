@@ -278,6 +278,99 @@ describe.skipIf(!TEM_BANCO)('execução recortada por ajuste', () => {
     expect(deB).toHaveLength(1);
     expect(deB[0].tipo).toBe('PAGAMENTO');
   });
+
+  it('contas a pagar: vencimento, líquido, pagamento parcial e o que fica fora da janela', async () => {
+    /*
+     * Do formulário ao relatório: o vencimento gravado, o líquido como valor
+     * devido (bruto 1.000 − retenção 100), o pagamento parcial abatendo, e a
+     * edição que não manda o campo não o apagando.
+     */
+    const corpo = {
+      ajusteId: ajusteA,
+      numero: 'NF-VENC-1',
+      credorTipoDoc: 'CNPJ',
+      credorNumeroDoc: '44555666000181',
+      credorNome: 'PRESTADORA EXEMPLO LTDA',
+      descricao: 'Serviço com vencimento',
+      dataEmissao: '2026-11-02',
+      dataVencimento: '2026-11-12',
+      valorBruto: 1000,
+      retencoes: [{ tipo: 'IRRF', valor: 100 }],
+      categoriaDespesaTipo: 3,
+    };
+    const nf = await criado('/api/despesas', corpo);
+    expect(nf.dataVencimento).toBe('2026-11-12');
+
+    // Vencer antes de emitir é data trocada.
+    const ruim = await request(app)
+      .post('/api/despesas')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ ...corpo, numero: 'NF-VENC-RUIM', dataVencimento: '2026-11-01' });
+    expect(ruim.status).toBe(422);
+
+    // Nota vencida e não paga, para o aviso "fora da janela".
+    await criado('/api/despesas', {
+      ...corpo,
+      numero: 'NF-VENC-ATRASADA',
+      dataEmissao: '2026-10-01',
+      dataVencimento: '2026-10-10',
+      retencoes: [],
+    });
+
+    await criado('/api/pagamentos', {
+      ajusteId: ajusteA,
+      documentoFiscalId: nf.id,
+      dataPagamento: '2026-11-05',
+      valor: 300,
+      fonteRecursoTipo: 1,
+      meioPagamento: 'BANCO',
+      banco: 1,
+      agencia: 1478,
+      contaCorrente: '123655-9',
+    });
+
+    const rel = await get(
+      `/api/relatorios/contas-a-pagar?de=2026-11-11&ate=2026-11-17&ajusteId=${ajusteA}&hoje=2026-11-08`,
+    );
+    expect(rel.contas.map((c: { numero: string }) => c.numero)).toEqual(['NF-VENC-1']);
+    expect(rel.contas[0]).toMatchObject({
+      valorDevido: 900,
+      pago: 300,
+      saldo: 600,
+      situacao: 'A_VENCER',
+      parcial: true,
+      dias: 4,
+    });
+    expect(rel.fora.vencidas).toEqual({ quantidade: 1, saldo: 1000 });
+
+    // A edição que não conhece o campo não o apaga.
+    const { dataVencimento: _omitido, ...semVencimento } = corpo;
+    const put = await request(app)
+      .put(`/api/despesas/${nf.id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ ...semVencimento, descricao: 'Serviço com vencimento (editado)' });
+    expect(put.status, JSON.stringify(put.body)).toBe(200);
+    expect(put.body.dataVencimento).toBe('2026-11-12');
+
+    // Quitada, sai de "em aberto" e aparece em "pagas".
+    await criado('/api/pagamentos', {
+      ajusteId: ajusteA,
+      documentoFiscalId: nf.id,
+      dataPagamento: '2026-11-12',
+      valor: 600,
+      fonteRecursoTipo: 1,
+      meioPagamento: 'BANCO',
+      banco: 1,
+      agencia: 1478,
+      contaCorrente: '123655-9',
+    });
+    const abertas = await get(`/api/relatorios/contas-a-pagar?de=2026-11-11&ate=2026-11-17&hoje=2026-11-08`);
+    expect(abertas.contas).toHaveLength(0);
+    const pagas = await get(
+      `/api/relatorios/contas-a-pagar?de=2026-11-11&ate=2026-11-17&situacao=PAGAS&hoje=2026-11-08`,
+    );
+    expect(pagas.contas[0]).toMatchObject({ numero: 'NF-VENC-1', situacao: 'PAGA', saldo: 0 });
+  });
 });
 
 describe.skipIf(TEM_BANCO)('execução recortada por ajuste', () => {

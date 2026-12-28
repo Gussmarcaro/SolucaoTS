@@ -116,3 +116,43 @@ export interface RelatorioDespesas {
   totais: TotaisDespesas;
   resumo: ResumoDoPeriodo;
 }
+
+/** Situação de uma conta a pagar — espelho de `core/relatorio/contasAPagar`. */
+export type SituacaoConta = 'PAGA' | 'VENCIDA' | 'VENCE_HOJE' | 'A_VENCER' | 'SEM_VENCIMENTO';
+
+/** Uma linha do Contas a Pagar. */
+export interface ContaAPagar {
+  id: string;
+  ajusteId: string | null;
+  codigoAjuste: string | null;
+  numero: string;
+  tipoDocumento: string | null;
+  folhaPagamento: boolean;
+  rateada: boolean;
+  credorNome: string | null;
+  credorTipoDoc: string;
+  credorNumeroDoc: string;
+  descricao: string;
+  dataEmissao: string;
+  dataVencimento: string | null;
+  /** O líquido (bruto − retenções), ou a parcela do ajuste na rateada. */
+  valorDevido: number;
+  pago: number;
+  saldo: number;
+  situacao: SituacaoConta;
+  parcial: boolean;
+  /** Positivo = faltam; negativo = atraso; 0 = hoje. */
+  dias: number | null;
+  ultimoPagamento: string | null;
+}
+
+export interface RelatorioContasAPagar {
+  hoje: string;
+  contas: ContaAPagar[];
+  totais: { devido: number; pago: number; saldo: number; quantidade: Record<SituacaoConta, number> };
+  /** O que a janela não alcança e não pode sumir de vista. */
+  fora: {
+    vencidas: { quantidade: number; saldo: number };
+    semVencimento: { quantidade: number; saldo: number };
+  };
+}

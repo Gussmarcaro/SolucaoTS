@@ -1511,6 +1511,10 @@ model DocumentoFiscal {
   contratoId           String?              @db.Uuid
   descricao            String
   dataEmissao          DateTime             @db.Date
+  // Quando a nota vence — o que dirige o Contas a Pagar ("o que pago semana que
+  // vem?"). Opcional: as notas gravadas antes do campo não têm, e a folha nem
+  // sempre. Controle interno: não é transmitido ao TCESP.
+  dataVencimento       DateTime?            @db.Date
   estadoEmissor        Int?
   valorBruto           Decimal              @db.Decimal(15, 2)
   valorEncargos        Decimal              @default(0) @db.Decimal(15, 2) // >=0 e < valorBruto — é o valor_encargos do envio
@@ -1600,6 +1604,7 @@ model DocumentoFiscal {
   @@unique([clienteId, numero, credorTipoDoc, credorNumeroDoc])
   @@unique([prestacaoId, numero, credorTipoDoc, credorNumeroDoc])
   @@index([clienteId, dataEmissao])
+  @@index([clienteId, dataVencimento])
   @@index([clienteId, buscaTexto])
   /// A Execução lista a despesa por ajuste; sem isto varreria a tabela.
   @@index([ajusteId])

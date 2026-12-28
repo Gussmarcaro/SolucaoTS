@@ -1049,6 +1049,17 @@ Aba **Despesas do período**, a primeira do módulo. Vem do documento que o parc
 
 **Falta, em ordem:** o CONCILIANDO (saldo bancário anterior e dos extratos, que o leitor de OFX ainda não captura, e "outros desembolsos", que não tem onde ser lançado); a **fonte de recurso na despesa**, que o anexo exige para emitir uma via por verba (Tesouro 01, Estadual 02, Federal 05); e o **Demonstrativo Integral** — um gerador só, cinco vocabulários, escolhido pelo `tipoAjuste`, porque RP-06 e RP-12 são estruturalmente idênticos.
 
+### Contas a pagar — pela data de vencimento
+
+Aba **Contas a pagar** (`GET /relatorios/contas-a-pagar`). Responde "o que pagamos semana que vem / no mês que vem?". Nasce de `DocumentoFiscal.dataVencimento`, campo **opcional** do lançamento da despesa — controle interno, não transmitido. Cálculo puro em `core/relatorio/contasAPagar.ts` (`tests/contasAPagar.test.ts`, sem banco); atalhos de janela em `pages/Relatorios/janelasVencimento.ts`, com teste.
+
+- **O valor devido é o líquido**, não o bruto: as retenções vão ao fisco pela guia. Com o bruto, toda nota com retenção ficaria "parcialmente paga" para sempre. É por isso que este relatório e os quadros do período usam bases diferentes, e não é divergência.
+- **Paga vence tudo**: nota quitada não é "vencida", mesmo com vencimento passado. Tolerância de meio centavo.
+- **Rateada:** com ajuste, a parcela dele e só os pagamentos dele; sem ajuste, a soma das fatias das **parcerias** — a do recurso próprio não é paga aqui e deixaria a nota eternamente em aberto.
+- **O que a janela não alcança vem sempre à parte** (`fora`): vencidas em aberto e em aberto sem vencimento. "O que pago semana que vem" não pode esconder o que já venceu, e nota sem vencimento não cai em janela nenhuma.
+- **Ausente preserva, vazio apaga.** Dois formulários gravam a nota e nem todos mostram o campo; o `validar` deixa `undefined` passar para o Prisma não tocar na coluna. Vencimento antes da emissão é recusado (422).
+- **"Hoje" vem da tela** (o dia local do usuário, o mesmo dos atalhos); sem ele, é o dia de São Paulo — `toISOString` depois das 21h já é amanhã. A semana dos atalhos vai de segunda a domingo.
+
 ## Transparência
 
 `/transparencia` — relação das parcerias para publicação no portal do órgão (Lei 13.019/2014, art. 10): data e identificação do instrumento, OSC e CNPJ, objeto, valor, vigência e situação da prestação de contas.

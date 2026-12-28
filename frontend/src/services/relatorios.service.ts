@@ -4,6 +4,7 @@ import type {
   LinhaRepasse,
   ResumoFornecedores,
   RelatorioDespesas,
+  RelatorioContasAPagar,
   ResumoSituacao,
 } from '@/pages/Relatorios/tipos';
 
@@ -52,6 +53,33 @@ export async function relatorioDespesas(f: {
 }): Promise<RelatorioDespesas> {
   const { data } = await http.get<RelatorioDespesas>('/relatorios/despesas', {
     params: { de: f.de, ate: f.ate, ajusteId: f.ajusteId || undefined },
+  });
+  return data;
+}
+
+/**
+ * Contas a pagar, pela data de **vencimento** das notas.
+ *
+ * As duas pontas da janela são opcionais ("vencidas" é só o `ate`). O `hoje`
+ * vai da tela para que "vencida" signifique o mesmo dia que os atalhos usam.
+ */
+export async function relatorioContasAPagar(f: {
+  de?: string;
+  ate?: string;
+  ajusteId?: string;
+  situacao: 'ABERTAS' | 'PAGAS' | 'TODAS';
+  semVencimento?: boolean;
+  hoje: string;
+}): Promise<RelatorioContasAPagar> {
+  const { data } = await http.get<RelatorioContasAPagar>('/relatorios/contas-a-pagar', {
+    params: {
+      de: f.de || undefined,
+      ate: f.ate || undefined,
+      ajusteId: f.ajusteId || undefined,
+      situacao: f.situacao,
+      semVencimento: f.semVencimento ? 'true' : undefined,
+      hoje: f.hoje,
+    },
   });
   return data;
 }

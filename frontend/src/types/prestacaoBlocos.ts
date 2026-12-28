@@ -60,6 +60,8 @@ export interface DocumentoFiscal {
   contratoId: string | null;
   descricao: string;
   dataEmissao: string;
+  /** Quando a nota vence — dirige o Contas a Pagar. Controle interno. */
+  dataVencimento?: string | null;
   estadoEmissor: number | null;
   valorBruto: number;
   valorEncargos: number;
@@ -105,6 +107,8 @@ export interface DocumentoFiscalPayload {
   contratoId?: string | null;
   descricao: string;
   dataEmissao: string;
+  /** Ausente = não mexe no gravado; vazio/null = apaga. */
+  dataVencimento?: string | null;
   estadoEmissor?: number | null;
   valorBruto: number;
   valorEncargos?: number | null;

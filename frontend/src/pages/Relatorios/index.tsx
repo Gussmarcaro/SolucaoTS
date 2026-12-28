@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BarChart3, CalendarClock, ClipboardList, Receipt, Users, Wallet } from 'lucide-react';
+import { BarChart3, CalendarCheck, CalendarClock, ClipboardList, Receipt, Users, Wallet } from 'lucide-react';
+import { ContasAPagar } from './ContasAPagar';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Select } from '@/components/ui/Select';
 import { Input } from '@/components/ui/Input';
@@ -28,7 +29,7 @@ import {
   type ResumoSituacao,
 } from './tipos';
 
-type Aba = 'despesas' | 'execucao' | 'repasses' | 'situacao' | 'fornecedores';
+type Aba = 'despesas' | 'contas' | 'execucao' | 'repasses' | 'situacao' | 'fornecedores';
 
 /** Primeiro e último dia do mês corrente — o fechamento que a entidade faz. */
 function mesCorrente(): { de: string; ate: string } {
@@ -47,6 +48,12 @@ const ABAS: { id: Aba; rotulo: string; icone: typeof Wallet; descricao: string }
     icone: Receipt,
     descricao:
       'Contabilizadas, a pagar e pagas — os três quadros do fechamento, e as colunas do anexo do Tribunal.',
+  },
+  {
+    id: 'contas',
+    rotulo: 'Contas a pagar',
+    icone: CalendarCheck,
+    descricao: 'O que vence esta semana, no próximo mês — pago ou não, pela data de vencimento da nota.',
   },
   {
     id: 'execucao',
@@ -129,6 +136,9 @@ export function Relatorios() {
     setSituacao(null);
     setFornecedores(null);
     setDespesas(null);
+
+    // O Contas a Pagar carrega o próprio dado: tem filtros que só ele usa.
+    if (aba === 'contas') return;
 
     const carregar =
       aba === 'despesas'
@@ -456,6 +466,8 @@ export function Relatorios() {
           />
         </div>
       )}
+
+      {aba === 'contas' && <ContasAPagar ajustes={ajustes} ajusteId={ajusteId} onAjuste={setAjusteId} />}
 
       {aba === 'execucao' && (
         <QuadroRelatorio

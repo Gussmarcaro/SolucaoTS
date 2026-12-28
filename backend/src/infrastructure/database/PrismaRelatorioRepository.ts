@@ -8,6 +8,7 @@ import type {
   FiltroPeriodo,
   NotaCrua,
   ReceitasPorTipo,
+  NotaAPagar,
 } from '@/application/relatorio/RelatorioUseCases';
 import { paraDataISO, parseDataISO } from '@/shared/datas';
 import { ratearValor } from '@/core/rateio/Rateio';
@@ -419,5 +420,99 @@ export class PrismaRelatorioRepository implements IRelatorioRepository {
       _sum: { valor: true },
     });
     return rows.map((r) => ({ tipo: r.tipo, valor: num(r._sum.valor) }));
+  }
+
+  /**
+   * As notas por vencimento, com o que já foi pago por elas.
+   *
+   * Mesmo recorte de ajuste dos quadros de despesa — os dois braços da nota
+   * rateada, a parcela no lugar do valor cheio e os pagamentos daquela
+   * parceria. A diferença é a base: aqui é o **líquido**, que é o que o
+   * credor recebe (as retenções vão ao fisco pela guia).
+   *
+   * Sem ajuste, a rateada entra pela soma das fatias das parcerias: a fatia
+   * de recurso próprio não é paga por aqui, e contá-la deixaria a nota
+   * eternamente em aberto.
+   */
+  async notasAPagar(filtro: {
+    ajusteId?: string;
+    de?: string;
+    ate?: string;
+    semVencimento?: boolean;
+  }): Promise<NotaAPagar[]> {
+    const { ajusteId } = filtro;
+    const doAjuste = ajusteId
+      ? [{ ajusteId }, { rateioProveniente: true, rateio: { participantes: { some: { ajusteId } } } }]
+      : undefined;
+
+    const vencimento = filtro.semVencimento
+      ? null
+      : {
+          not: null,
+          ...(filtro.de ? { gte: parseDataISO(filtro.de) } : {}),
+          ...(filtro.ate ? { lte: parseDataISO(filtro.ate) } : {}),
+        };
+
+    const rows = await prisma.documentoFiscal.findMany({
+      where: {
+        ...(doAjuste ? { OR: doAjuste } : {}),
+        dataVencimento: vencimento,
+      },
+      select: {
+        id: true,
+        ajusteId: true,
+        ajuste: { select: { codigoAjuste: true } },
+        numero: true,
+        tipoDocumento: true,
+        folhaPagamento: true,
+        rateioProveniente: true,
+        credorNome: true,
+        credorTipoDoc: true,
+        credorNumeroDoc: true,
+        descricao: true,
+        dataEmissao: true,
+        dataVencimento: true,
+        valorBruto: true,
+        valorEncargos: true,
+        rateio: { select: { participantes: { select: { ajusteId: true, base: true } } } },
+        pagamentos: {
+          where: ajusteId ? { ajusteId } : undefined,
+          select: { dataPagamento: true, valor: true },
+        },
+      },
+      orderBy: [{ dataVencimento: 'asc' }, { numero: 'asc' }],
+    });
+
+    return rows.map((r) => {
+      const liquido = num(r.valorBruto) - num(r.valorEncargos);
+      const participantes = r.rateio?.participantes ?? [];
+      let valorDevido = liquido;
+      if (r.rateioProveniente && participantes.length) {
+        const parcelas = ratearValor(
+          liquido,
+          participantes.map((p) => ({ ajusteId: p.ajusteId, base: num(p.base) })),
+        );
+        valorDevido = ajusteId
+          ? (parcelas.find((x) => x.ajusteId === ajusteId)?.valor ?? 0)
+          : parcelas.filter((x) => x.ajusteId !== null).reduce((s, x) => s + x.valor, 0);
+      }
+      return {
+        id: r.id,
+        ajusteId: r.ajusteId,
+        codigoAjuste: r.ajuste?.codigoAjuste ?? null,
+        numero: r.numero,
+        tipoDocumento: r.tipoDocumento ?? null,
+        folhaPagamento: r.folhaPagamento,
+        rateada: r.rateioProveniente,
+        credorNome: r.credorNome,
+        credorTipoDoc: String(r.credorTipoDoc),
+        credorNumeroDoc: r.credorNumeroDoc,
+        descricao: r.descricao,
+        dataEmissao: paraDataISO(r.dataEmissao),
+        dataVencimento: r.dataVencimento ? paraDataISO(r.dataVencimento) : null,
+        valorDevido: Math.round(valorDevido * 100) / 100,
+        pagamentos: r.pagamentos.map((p) => ({ data: paraDataISO(p.dataPagamento), valor: num(p.valor) })),
+      };
+    });
   }
 }

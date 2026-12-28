@@ -70,6 +70,7 @@ export function DespesaForm({
   const [tipoDoc, setTipoDoc] = useState<TipoDocumentoFiscal | ''>(item?.tipoDocumento ?? '');
   const [descricao, setDescricao] = useState(item?.descricao ?? '');
   const [dataEmissao, setDataEmissao] = useState(item?.dataEmissao ?? '');
+  const [dataVencimento, setDataVencimento] = useState(item?.dataVencimento ?? '');
   const [estadoEmissor, setEstadoEmissor] = useState(
     item?.estadoEmissor != null ? String(item.estadoEmissor) : '',
   );
@@ -428,6 +429,8 @@ export function DespesaForm({
     if (!folha && !credorId) return setErro('Selecione o credor (Fornecedor / Prestador).');
     if (!descricao.trim()) return setErro('Informe a descrição.');
     if (!dataEmissao) return setErro('Informe a data de emissão.');
+    if (dataVencimento && dataVencimento < dataEmissao)
+      return setErro('A data de vencimento não pode ser anterior à data de emissão.');
 
     const vBruto = moedaParaNumero(bruto);
     const vRet = somaRetencoes(retencoes);
@@ -480,6 +483,7 @@ export function DespesaForm({
       contratoFirmadoId: contratoFirmadoId || null,
       descricao: descricao.trim(),
       dataEmissao,
+      dataVencimento: dataVencimento || null,
       estadoEmissor: estadoEmissor ? Number(apenasDigitos(estadoEmissor)) : null,
       valorBruto: vBruto,
       valorEncargos: vRet,
@@ -633,7 +637,7 @@ export function DespesaForm({
       </label>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
-        <div className="sm:col-span-4">
+        <div className="sm:col-span-3">
           <Select
             label="Tipo do Documento Fiscal"
             name="tipoDoc"
@@ -655,8 +659,23 @@ export function DespesaForm({
             hint={folha ? 'Só para você: não vai ao Tribunal.' : undefined}
           />
         </div>
-        <div className="sm:col-span-3">
+        <div className="sm:col-span-2">
           <Input label="Data de emissão *" name="dataEmissao" type="date" value={dataEmissao} onChange={(e) => setDataEmissao(e.target.value)} />
+        </div>
+        {/*
+         * O vencimento alimenta o Contas a Pagar ("o que pago semana que
+         * vem?"). Opcional: nota sem ele continua valendo, só não cai em
+         * janela nenhuma — e o relatório avisa quantas estão assim.
+         */}
+        <div className="sm:col-span-2">
+          <Input
+            label="Vencimento"
+            name="dataVencimento"
+            type="date"
+            value={dataVencimento}
+            min={dataEmissao || undefined}
+            onChange={(e) => setDataVencimento(e.target.value)}
+          />
         </div>
         <div className="sm:col-span-2">
           <SelectDominio label="UF emissor" name="estadoEmissor" value={apenasDigitos(estadoEmissor)} onChange={setEstadoEmissor} options={ESTADO_EMISSOR} />
