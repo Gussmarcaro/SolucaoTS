@@ -1,5 +1,5 @@
 import { prisma } from './prisma';
-import { paraDataISO } from '@/shared/datas';
+import { paraDataISO, parseDataISO } from '@/shared/datas';
 import { ratearValor } from '@/core/rateio/Rateio';
 import { cpfFormatado } from '@/core/documento/folha';
 import {
@@ -40,16 +40,47 @@ const br = (d: string | null) => (d ? d.split('-').reverse().join('/') : null);
  * que é. Não há como alcançar dado de outro órgão por aqui.
  */
 export class PrismaDemonstrativoRepository {
+  /** O anexo do **exercício**, a partir da prestação anual. */
   async dados(
     prestacaoId: string,
     saldoInformado: Partial<Record<Esfera, number>> | null,
   ): Promise<DadosDemonstrativo | null> {
-    const prestacao = await prisma.prestacaoContas.findUnique({
-      where: { id: prestacaoId },
-      select: {
-        ano: true,
-        ajusteId: true,
-        ajuste: {
+    const p = await prisma.prestacaoContas.findUnique({ where: { id: prestacaoId }, select: { ano: true, ajusteId: true } });
+    if (!p) return null;
+    return this.carregar({ ajusteId: p.ajusteId, ano: p.ano, prestacaoId, periodo: null }, saldoInformado);
+  }
+
+  /**
+   * O anexo de um **período de prestação ao concedente** (em geral um mês).
+   *
+   * Mesmas contas do exercício, com outra régua de datas — e três fontes que
+   * mudam, porque a prestação anual ainda não existe (ou não fecha) no meio do
+   * ano: repasses saem do Financeiro, devoluções de qualquer prestação do
+   * ajuste, e o saldo (A) é calculado dos lançamentos anteriores ao início.
+   */
+  async dadosDoPeriodo(
+    periodoId: string,
+    saldoInformado: Partial<Record<Esfera, number>> | null,
+  ): Promise<DadosDemonstrativo | null> {
+    const p = await prisma.periodoPrestacao.findFirst({
+      where: { id: periodoId },
+      select: { ajusteId: true, inicio: true, fim: true },
+    });
+    if (!p) return null;
+    const periodo = { de: paraDataISO(p.inicio), ate: paraDataISO(p.fim) };
+    return this.carregar(
+      { ajusteId: p.ajusteId, ano: Number(periodo.de.slice(0, 4)), prestacaoId: null, periodo },
+      saldoInformado,
+    );
+  }
+
+  private async carregar(
+    alvo: { ajusteId: string; ano: number; prestacaoId: string | null; periodo: { de: string; ate: string } | null },
+    saldoInformado: Partial<Record<Esfera, number>> | null,
+  ): Promise<DadosDemonstrativo | null> {
+    const { ajusteId, ano, prestacaoId, periodo } = alvo;
+    const ajuste = await prisma.ajuste.findFirst({
+      where: { id: ajusteId },
           select: {
             tipoAjuste: true,
             numero: true,
@@ -87,21 +118,41 @@ export class PrismaDemonstrativoRepository {
               },
             },
           },
-        },
-      },
     });
-    if (!prestacao) return null;
+    if (!ajuste) return null;
 
-    const { ano, ajusteId, ajuste } = prestacao;
-    const de = new Date(Date.UTC(ano, 0, 1));
-    const ate = new Date(Date.UTC(ano, 11, 31));
+    const de = periodo ? parseDataISO(periodo.de) : new Date(Date.UTC(ano, 0, 1));
+    const ate = periodo ? parseDataISO(periodo.ate) : new Date(Date.UTC(ano, 11, 31));
     const tipo = ajuste.tipoAjuste as TipoAjusteDemonstrativo;
     const vocab = VOCABULARIO_DEMONSTRATIVO[tipo];
     const esferasDoAjuste = [...new Set(ajuste.fontesRecurso.map((f) => esferaDaFonte(f.fonteRecursoTipo)))];
 
     const [repasses, receitas, notas, folha, devolucoes, municipio] = await Promise.all([
-      prisma.repassePrestacao.findMany({
-        where: { prestacaoId },
+      // No período, o repasse sai do Financeiro: a prestação anual ainda está
+      // em montagem no meio do ano, e o bloco Repasses dela não existe.
+      periodo
+        ? prisma.receita
+            .findMany({
+              where: {
+                ajusteId,
+                tipo: 'REPASSE_RECEBIDO',
+                OR: [{ dataRepasse: { gte: de, lte: ate } }, { dataRepasse: null, dataPrevista: { gte: de, lte: ate } }],
+              },
+              select: { dataPrevista: true, dataRepasse: true, numeroTransacao: true, valor: true, fonteRecursoTipo: true },
+              orderBy: [{ dataRepasse: 'asc' }, { dataPrevista: 'asc' }],
+            })
+            .then((rs) =>
+              rs.map((r) => ({
+                dataPrevista: r.dataPrevista,
+                valorPrevisto: r.valor,
+                dataRepasse: r.dataRepasse,
+                numeroDocumento: r.numeroTransacao,
+                valorRepasse: r.dataRepasse ? r.valor : 0,
+                empenho: { fonteRecursoTipo: r.fonteRecursoTipo },
+              })),
+            )
+        : prisma.repassePrestacao.findMany({
+        where: { prestacaoId: prestacaoId! },
         select: {
           dataPrevista: true,
           valorPrevisto: true,
@@ -112,7 +163,7 @@ export class PrismaDemonstrativoRepository {
         },
       }),
       prisma.receita.findMany({
-        where: { OR: [{ ajusteId }, { prestacaoId }], dataRepasse: { gte: de, lte: ate } },
+        where: { OR: prestacaoId ? [{ ajusteId }, { prestacaoId }] : [{ ajusteId }], dataRepasse: { gte: de, lte: ate } },
         select: { tipo: true, fonteRecursoTipo: true, valor: true },
       }),
       prisma.documentoFiscal.findMany({
@@ -149,7 +200,9 @@ export class PrismaDemonstrativoRepository {
         select: { id: true, dataPagamento: true, valor: true, fonteRecursoTipo: true },
       }),
       prisma.devolucao.findMany({
-        where: { prestacaoId, data: { gte: de, lte: ate } },
+        where: prestacaoId
+          ? { prestacaoId, data: { gte: de, lte: ate } }
+          : { prestacao: { ajusteId }, data: { gte: de, lte: ate } },
         select: { valor: true },
       }),
       prisma.entidadeAudesp.findFirst({
@@ -158,7 +211,9 @@ export class PrismaDemonstrativoRepository {
       }),
     ]);
 
-    const saldoAnterior = await this.saldoAnterior(
+    const saldoAnterior = periodo
+      ? await this.saldoAntesDoPeriodo(ajusteId, de, periodo.de, esferasDoAjuste, saldoInformado)
+      : await this.saldoAnterior(
       ajusteId,
       ano,
       ajuste.contasBancarias,
@@ -186,6 +241,7 @@ export class PrismaDemonstrativoRepository {
     return {
       tipoAjuste: tipo,
       exercicio: ano,
+      periodo,
       orgaoNome: ajuste.cliente.nome,
       municipio: municipio?.nomeMunicipio ?? null,
       entidade: { nome: e.razaoSocial, cnpj: e.cnpj, endereco: endereco || null },
@@ -258,6 +314,57 @@ export class PrismaDemonstrativoRepository {
         })),
       ],
       devolucoes: devolucoes.map((x) => ({ valor: num(x.valor) })),
+    };
+  }
+
+  /**
+   * O saldo (A) de um período: tudo que entrou menos tudo que saiu **antes**
+   * do início, por esfera.
+   *
+   * Não há prestação do mês anterior a consultar — o período é recorte nosso,
+   * não bloco do Audesp —, então o saldo é o contábil dos lançamentos. É o
+   * mesmo número que o (M) do período anterior daria, e por isso o primeiro
+   * mês começa em zero sem aviso. A tela permite substituí-lo, como no anual.
+   */
+  private async saldoAntesDoPeriodo(
+    ajusteId: string,
+    inicio: Date,
+    inicioIso: string,
+    esferasDoAjuste: Esfera[],
+    informado: Partial<Record<Esfera, number>> | null,
+  ): Promise<DadosDemonstrativo['saldoAnterior']> {
+    if (informado) return { porEsfera: informado, semEsfera: 0, origem: null };
+    const [receitas, pagamentos, devolucoes] = await Promise.all([
+      prisma.receita.findMany({
+        where: { ajusteId, dataRepasse: { lt: inicio } },
+        select: { tipo: true, fonteRecursoTipo: true, valor: true },
+      }),
+      prisma.pagamento.findMany({
+        where: { ajusteId, dataPagamento: { lt: inicio } },
+        select: { fonteRecursoTipo: true, valor: true },
+      }),
+      prisma.devolucao.findMany({ where: { prestacao: { ajusteId }, data: { lt: inicio } }, select: { valor: true } }),
+    ]);
+    const unica = esferasDoAjuste.length === 1 ? esferasDoAjuste[0] : null;
+    const porEsfera: Partial<Record<Esfera, number>> = {};
+    let semEsfera = 0;
+    const somar = (esfera: Esfera | null, valor: number) => {
+      if (esfera) porEsfera[esfera] = Math.round(((porEsfera[esfera] ?? 0) + valor) * 100) / 100;
+      else semEsfera = Math.round((semEsfera + valor) * 100) / 100;
+    };
+    const doTipo = (tipo: string): Esfera | null =>
+      tipo.endsWith('_FEDERAL') ? 'FEDERAL' : tipo.endsWith('_ESTADUAL') ? 'ESTADUAL' : tipo.endsWith('_MUNICIPAL') ? 'MUNICIPAL' : null;
+    for (const r of receitas)
+      somar(doTipo(r.tipo) ?? (r.fonteRecursoTipo != null ? esferaDaFonte(r.fonteRecursoTipo) : unica), num(r.valor));
+    for (const p of pagamentos) somar(p.fonteRecursoTipo != null ? esferaDaFonte(p.fonteRecursoTipo) : unica, -num(p.valor));
+    for (const d of devolucoes) somar(unica, -num(d.valor));
+    const houveMovimento = receitas.length + pagamentos.length + devolucoes.length > 0;
+    return {
+      porEsfera,
+      semEsfera,
+      origem: houveMovimento
+        ? `Saldo calculado pelos lançamentos anteriores a ${br(inicioIso)} (entradas − pagamentos − devoluções). Confira com o extrato.`
+        : null,
     };
   }
 

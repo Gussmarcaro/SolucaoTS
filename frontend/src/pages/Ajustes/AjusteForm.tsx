@@ -56,6 +56,8 @@ type Campos = {
   dataAssinatura: string;
   vigenciaInicial: string;
   vigenciaFinal: string;
+  competenciaInicial: string;
+  competenciaFinal: string;
   previsaoFederal: string;
   previsaoEstadual: string;
   previsaoMunicipal: string;
@@ -93,6 +95,8 @@ function estadoInicial(a?: Ajuste | null): Campos {
     dataAssinatura: a?.dataAssinatura ?? '',
     vigenciaInicial: a?.vigenciaInicial ?? '',
     vigenciaFinal: a?.vigenciaFinal ?? '',
+    competenciaInicial: a?.competenciaInicial ?? '',
+    competenciaFinal: a?.competenciaFinal ?? '',
     previsaoFederal: a?.previsaoFederal != null ? numeroParaMascaraMoeda(a.previsaoFederal) : '',
     previsaoEstadual: a?.previsaoEstadual != null ? numeroParaMascaraMoeda(a.previsaoEstadual) : '',
     previsaoMunicipal:
@@ -216,6 +220,10 @@ export function AjusteForm({ ajuste, onSuccess, onCancel }: Props) {
     if (!form.dataAssinatura) novos.dataAssinatura = 'Informe a data de assinatura.';
     if (form.vigenciaFinal && form.vigenciaInicial && form.vigenciaFinal < form.vigenciaInicial)
       novos.vigenciaFinal = 'O fim não pode ser anterior ao início.';
+    if (!!form.competenciaInicial !== !!form.competenciaFinal)
+      novos.competenciaFinal = 'Informe as duas competências, ou nenhuma.';
+    else if (form.competenciaInicial && form.competenciaFinal < form.competenciaInicial)
+      novos.competenciaFinal = 'A final não pode ser anterior à inicial.';
     if (form.responsavelCpf && !isCpfValido(form.responsavelCpf))
       novos.responsavelCpf = 'CPF inválido.';
     if (form.responsavelEmail && !isEmailValido(form.responsavelEmail))
@@ -264,6 +272,8 @@ export function AjusteForm({ ajuste, onSuccess, onCancel }: Props) {
       dataAssinatura: form.dataAssinatura,
       vigenciaInicial: form.vigenciaInicial || null,
       vigenciaFinal: form.vigenciaFinal || null,
+      competenciaInicial: form.competenciaInicial || null,
+      competenciaFinal: form.competenciaFinal || null,
       periodicidade: form.periodicidade as Periodicidade,
       status: form.status as StatusAjuste,
 
@@ -597,6 +607,23 @@ export function AjusteForm({ ajuste, onSuccess, onCancel }: Props) {
           <div className="grid grid-cols-2 gap-3">
             <Input label="Vigência (início)" name="vigenciaInicial" type="date" value={form.vigenciaInicial} onChange={(e) => set('vigenciaInicial', e.target.value)} />
             <Input label="Vigência (fim)" name="vigenciaFinal" type="date" value={form.vigenciaFinal} onChange={(e) => set('vigenciaFinal', e.target.value)} error={erros.vigenciaFinal} />
+          </div>
+
+          {/*
+            Competências do plano: só quando o concedente as fixa por conta
+            própria (Catanduva: jan–dez, com vigência de dezembro). Vazias, o
+            plano e o cronograma seguem a vigência, que é a regra do TCESP.
+          */}
+          <div className="sm:col-span-2">
+            <div className="grid grid-cols-2 gap-3 sm:max-w-md">
+              <Input label="Plano a partir de (mês/ano)" name="competenciaInicial" type="month" value={form.competenciaInicial} onChange={(e) => set('competenciaInicial', e.target.value)} />
+              <Input label="Plano até (mês/ano)" name="competenciaFinal" type="month" value={form.competenciaFinal} onChange={(e) => set('competenciaFinal', e.target.value)} error={erros.competenciaFinal} />
+            </div>
+            <p className="mt-1 text-xs text-ink-400">
+              Preencha só se o concedente fixou o cronograma e a execução em meses diferentes da vigência
+              (por exemplo, jan a dez/2027 numa vigência de 12/12/2026 a 11/12/2027). A despesa anterior à
+              primeira competência conta no primeiro ano do plano. Em branco, vale a vigência.
+            </p>
           </div>
 
           <div className="sm:col-span-2">

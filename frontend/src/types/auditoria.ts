@@ -131,6 +131,7 @@ export const ENTIDADE_LABEL: Record<string, string> = {
   PrestacaoEnvio: 'Envio da prestação ao TCESP',
   ConciliacaoGrupo: 'Par de conciliação bancária',
   TransferenciaConta: 'Transferência entre contas',
+  PeriodoPrestacao: 'Período de prestação de contas',
   Compromisso: 'Compromisso da agenda',
   CompromissoParticipante: 'Participante de compromisso',
   CompromissoGrupo: 'Grupo em compromisso',

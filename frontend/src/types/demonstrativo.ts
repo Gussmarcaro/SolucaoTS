@@ -55,6 +55,8 @@ export interface DemonstrativoIntegral {
     assinantes: string;
   };
   exercicio: number;
+  /** Presente quando o anexo é de um período de prestação ao concedente, não do exercício. */
+  periodo: { de: string; ate: string } | null;
   orgaoNome: string;
   entidade: { nome: string; cnpj: string | null; endereco: string | null };
   responsavel: { nome: string | null; cargo: string | null; cpf: string | null };

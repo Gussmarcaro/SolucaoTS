@@ -41,6 +41,7 @@ import { TransferenciaController } from '@/presentation/controllers/Transferenci
 import { ExecucaoTecnicaController } from '@/presentation/controllers/ExecucaoTecnicaController';
 import { ContaBancariaController } from '@/presentation/controllers/ContaBancariaController';
 import { NotaRapidaController } from '@/presentation/controllers/NotaRapidaController';
+import { PeriodoPrestacaoController } from '@/presentation/controllers/PeriodoPrestacaoController';
 import { uploadAnexo, uploadFoto, uploadOfx } from '@/infrastructure/upload/upload';
 import { autenticar } from '@/presentation/middlewares/autenticar';
 import { exigirGrupo } from '@/presentation/middlewares/exigirGrupo';
@@ -169,6 +170,17 @@ routes.delete('/pagamentos/:id', exigirPermissao('EXECUCAO_PAGAMENTOS'), (req, r
 // Transferências entre contas da mesma parceria — a aplicação automática (BB
 // Rende Fácil), o resgate, a transferência entre contas da mesma fonte. Não é
 // receita nem despesa: recurso próprio, como os outros lançamentos.
+// Períodos da prestação de contas ao concedente (mês a mês): RP e despesas do período.
+const periodos = new PeriodoPrestacaoController();
+routes.get('/periodos-prestacao', exigirPermissao('PRESTACAO_CONTAS'), (req, res, next) => periodos.listar(req, res, next));
+routes.post('/periodos-prestacao', exigirPermissao('PRESTACAO_CONTAS'), (req, res, next) => periodos.criar(req, res, next));
+routes.put('/periodos-prestacao/:id', exigirPermissao('PRESTACAO_CONTAS'), (req, res, next) => periodos.atualizar(req, res, next));
+routes.post('/periodos-prestacao/:id/fechar', exigirPermissao('PRESTACAO_CONTAS'), (req, res, next) => periodos.fechar(req, res, next));
+routes.post('/periodos-prestacao/:id/reabrir', exigirPermissao('PRESTACAO_CONTAS'), (req, res, next) => periodos.reabrir(req, res, next));
+routes.delete('/periodos-prestacao/:id', exigirPermissao('PRESTACAO_CONTAS'), (req, res, next) => periodos.excluir(req, res, next));
+routes.get('/periodos-prestacao/:id/demonstrativo', exigirPermissao('PRESTACAO_CONTAS'), (req, res, next) => periodos.demonstrativo(req, res, next));
+routes.get('/periodos-prestacao/:id/despesas', exigirPermissao('PRESTACAO_CONTAS'), (req, res, next) => periodos.despesas(req, res, next));
+
 const transferencias = new TransferenciaController();
 routes.get('/transferencias', exigirPermissao('EXECUCAO_TRANSFERENCIAS'), (req, res, next) => transferencias.listar(req, res, next));
 routes.get('/transferencias/contas', exigirPermissao('EXECUCAO_TRANSFERENCIAS'), (req, res, next) => transferencias.contas(req, res, next));

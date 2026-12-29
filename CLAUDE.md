@@ -1024,6 +1024,27 @@ O Espelho já mostrava erros e avisos — mas só para quem o abre, e **quem abr
 - `pronta` exige as duas coisas — nenhum erro **e** nenhuma pendência `IMPEDE`. Atenção e aviso não travam: são para ler.
 - **`npm run verificar:conferencia`** (46 checagens, sem banco) cobre o critério, não a aritmética. Errar aqui é silencioso nos dois sentidos: uma pendência a mais e o painel vira ruído; uma a menos e ele afirma que está tudo certo numa prestação oca.
 
+## Períodos de prestação ao concedente (mês a mês)
+
+`Prestação de Contas → Períodos (concedente)`. Ao lado da prestação **anual** do Audesp existe a que a entidade entrega à prefeitura **período a período** — em geral o mês: 14/12/2026 a 31/12/2026, depois 01/01/2027 a 31/01/2027… De cada período saem o **RP (Demonstrativo Integral)** e a relação das despesas **contabilizadas, pagas e a pagar**. Pedido de Catanduva (12/2026).
+
+- **`PeriodoPrestacao` é raiz de tenant** (ajuste, início, fim, situação ABERTO/FECHADO). Regras puras em `core/periodoPrestacao/periodo.ts`: **sobreposição é recusada** (um dia em dois períodos poria a mesma despesa em dois RPs); buraco entre períodos não (o primeiro começa no meio do mês). A sugestão é o dia seguinte ao último até o fim daquele mês; o primeiro começa na vigência.
+- **Fechar trava os lançamentos com data dentro do período** — despesa (`dataEmissao`), pagamento (`dataPagamento`), receita (`dataRepasse`) e transferência (`data`): não se criam, não se alteram, não se excluem (409 `PERIODO_FECHADO`). É o que mantém o RP entregue igual ao sistema. A nota rateada é conferida contra os períodos de **todos** os ajustes do quadro.
+  - **A trava é uma extension do Prisma** (`extensaoPeriodoFechado.ts`), pelo argumento de sempre: despesa e pagamento são gravados pelo formulário, pelo rateio, pela despesa com pagamento junto e pelo atalho da conciliação.
+  - **A lista é de campos _liberados_** (`CAMPOS_LIVRES` em `core/periodoPrestacao/trava.ts`): apropriação na prestação anual (`prestacaoId` — a anual soma o exercício inteiro, inclusive os meses já prestados), conciliação (o extrato de dezembro chega depois do fechamento de dezembro), arquivo da nota e o nome do credor propagado. Campo novo nasce **travado**. Com o registro anterior à mão, só conta o que muda de valor — apropriar regrava o mesmo `ajusteId`.
+  - **A nota de dezembro paga em janeiro** continua pagável: o que decide é a data do *pagamento*.
+  - Fechado não se edita nem se exclui; o caminho é **reabrir**, que passa pela trilha de auditoria.
+- **O RP do período é o mesmo Demonstrativo do anual**, com outra régua (`DadosDemonstrativo.periodo`): "neste período" no lugar de "neste exercício". Três fontes mudam, porque no meio do ano a prestação anual não fecha: **repasses** saem do Financeiro (`Receita` REPASSE_RECEBIDO), **devoluções** de qualquer prestação do ajuste, e o **saldo (A)** é calculado dos lançamentos anteriores ao início (entradas − pagamentos − devoluções), substituível na tela como no anual.
+- As rotas ficam em `/periodos-prestacao` sob `PRESTACAO_CONTAS` — inclusive as **despesas** do período, que reusam `RelatorioUseCases.despesas`: exigir também `RELATORIOS` para imprimir o próprio RP trancaria o caminho principal.
+- Coberto por `tests/periodoPrestacao.test.ts` (sem banco) e `tests/periodoFechado.test.ts` (a corrente inteira, com Postgres: criar, sobrepor, RP, fechar, travar, pagar em janeiro, reabrir).
+
+### Competências do plano fixadas pelo concedente
+
+Catanduva celebra em 12/12/2026 e fixa cronograma e execução de **jan a dez/2027**. A regra da vigência (`mesesEfetivos`) daria dez/2026 a nov/2027. `Ajuste.competenciaInicial`/`competenciaFinal` (`AAAA-MM`, as duas ou nenhuma) substituem a vigência **só para o plano e o cronograma** — a vigência continua a do termo, que é a que vai ao Audesp.
+
+- `vigenciaDoPlano` (core, espelhada em `types/planoAplicacao.ts`) devolve datas que cobrem os meses inteiros, então `janelaDoExercicio` e o cronograma não precisam saber da substituição.
+- **A despesa anterior à primeira competência conta no primeiro ano do plano** (decisão do usuário): `exerciciosDaExecucao` faz o "Execução × Plano" de 2027 somar as prestações de 2026 e 2027.
+
 ## Relatórios
 
 `/relatorios` — acompanhamento gerencial. **Para dentro do órgão**, não para o Tribunal (isso é o Espelho) nem para o portal (isso é a Transparência). Três recortes, com filtro por ajuste e exercício, export CSV e impressão:

@@ -4,6 +4,7 @@ import { ArrowLeft, ClipboardList, Loader2, Printer, RotateCcw, ServerCrash } fr
 import { Button } from '@/components/ui/Button';
 import { extrairMensagemErro } from '@/services/http';
 import { demonstrativoIntegral } from '@/services/documentos.service';
+import { demonstrativoDoPeriodo } from '@/services/periodos.service';
 import {
   ROTULO_ESFERA,
   type AnexoEsfera,
@@ -25,7 +26,7 @@ const data = (iso: string | null) => (iso ? iso.split('-').reverse().join('/') :
  * sem a prestação do ano anterior lançada. O valor digitado vai no endereço e
  * não é gravado — é a decisão de quem assina, não um dado do sistema.
  */
-export function DemonstrativoIntegralPagina() {
+export function DemonstrativoIntegralPagina({ periodo = false }: { periodo?: boolean } = {}) {
   const { id } = useParams<{ id: string }>();
   const [busca, setBusca] = useSearchParams();
   const saldoNaUrl = busca.get('saldoAnterior') ?? '';
@@ -37,7 +38,7 @@ export function DemonstrativoIntegralPagina() {
   useEffect(() => {
     let vivo = true;
     setErro(null);
-    demonstrativoIntegral(id!, saldoNaUrl)
+    (periodo ? demonstrativoDoPeriodo(id!, saldoNaUrl) : demonstrativoIntegral(id!, saldoNaUrl))
       .then((d) => {
         if (!vivo) return;
         setDoc(d);
@@ -47,7 +48,7 @@ export function DemonstrativoIntegralPagina() {
     return () => {
       vivo = false;
     };
-  }, [id, saldoNaUrl]);
+  }, [id, saldoNaUrl, periodo]);
 
   function aplicarSaldo() {
     const texto = Object.entries(saldos)
@@ -103,12 +104,14 @@ export function DemonstrativoIntegralPagina() {
 
             <div className="rounded-xl border border-ink-200 p-3 dark:border-ink-700">
               <p className="text-sm font-medium text-ink-700 dark:text-ink-200">
-                (A) Saldo do exercício anterior
+                (A) Saldo {doc.periodo ? 'anterior ao período' : 'do exercício anterior'}
               </p>
               <p className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
                 {saldoNaUrl
                   ? 'Usando o valor informado aqui — não é gravado, vale para esta impressão.'
-                  : `Calculado pelas Disponibilidades da prestação de ${doc.exercicio - 1}. Corrija se a parceria tem movimento anterior ao sistema.`}
+                  : doc.periodo
+                    ? 'Calculado pelos lançamentos anteriores ao início do período (entradas − pagamentos − devoluções). Corrija se não bater com o extrato.'
+                    : `Calculado pelas Disponibilidades da prestação de ${doc.exercicio - 1}. Corrija se a parceria tem movimento anterior ao sistema.`}
               </p>
               <div className="mt-2 flex flex-wrap items-end gap-3">
                 {doc.anexos.map((a) => (
@@ -152,6 +155,9 @@ const numero = `${celula} text-right tabular-nums`;
 /** Uma via do anexo — a de uma esfera. Sempre branca e preta: é a imagem do papel. */
 function Anexo({ doc, anexo: a, primeiro }: { doc: DemonstrativoIntegral; anexo: AnexoEsfera; primeiro: boolean }) {
   const v = doc.vocabulario;
+  // No anexo de um período de prestação, a régua é o período, não o exercício.
+  const T = (t: string) =>
+    doc.periodo ? t.replace(/EXERCÍCIOS/g, 'PERÍODOS').replace(/EXERC[ÍI]C?IO|EXERCÍCO/g, 'PERÍODO') : t;
   const origem = ROTULO_ESFERA[a.esfera];
   const linha = (rotulo: string, x: number) => (
     <tr>
@@ -181,7 +187,9 @@ function Anexo({ doc, anexo: a, primeiro }: { doc: DemonstrativoIntegral; anexo:
             [v.rotuloResponsavel, doc.responsavel.nome],
             ['CPF', doc.responsavel.cpf],
             [v.rotuloObjeto, doc.objeto],
-            ['EXERCÍCIO', String(doc.exercicio)],
+            doc.periodo
+              ? ['PERÍODO', `${data(doc.periodo.de)} a ${data(doc.periodo.ate)}`]
+              : ['EXERCÍCIO', String(doc.exercicio)],
             ['ORIGEM DOS RECURSOS (1)', origem],
           ] as [string, string | null][]
         ).map(([r, x]) => (
@@ -213,7 +221,7 @@ function Anexo({ doc, anexo: a, primeiro }: { doc: DemonstrativoIntegral; anexo:
         </tbody>
       </table>
 
-      <p className="mt-4 text-center font-bold">DEMONSTRATIVO DOS RECURSOS DISPONÍVEIS NO EXERCÍCIO</p>
+      <p className="mt-4 text-center font-bold">{T('DEMONSTRATIVO DOS RECURSOS DISPONÍVEIS NO EXERCÍCIO')}</p>
       <table className="mt-1 w-full border-collapse">
         <thead>
           <tr className="font-bold">
@@ -239,13 +247,13 @@ function Anexo({ doc, anexo: a, primeiro }: { doc: DemonstrativoIntegral; anexo:
 
       <table className="mt-2 w-full border-collapse">
         <tbody>
-          {linha('(A) SALDO DO EXERCÍCO ANTERIOR', a.A)}
-          {linha('(B) REPASSES PÚBLICOS NO EXERCÍCIO', a.B)}
+          {linha(T('(A) SALDO DO EXERCÍCO ANTERIOR'), a.A)}
+          {linha(T('(B) REPASSES PÚBLICOS NO EXERCÍCIO'), a.B)}
           {linha('(C) RECEITAS COM APLICAÇÕES FINANCEIRAS DOS REPASSES PÚBLICOS', a.C)}
           {linha('(D) OUTRAS RECEITAS DECORRENTES DA EXECUÇÃO DO AJUSTE (3)', a.D)}
           {linha('(E) TOTAL DE RECURSOS PÚBLICOS (A + B+ C + D)', a.E)}
           {linha(v.rotuloProprios, a.F)}
-          {linha('(G) TOTAL DE RECURSOS DISPONÍVEIS NO EXERCÍCIO (E + F)', a.G)}
+          {linha(T('(G) TOTAL DE RECURSOS DISPONÍVEIS NO EXERCÍCIO (E + F)'), a.G)}
         </tbody>
       </table>
       <div className="mt-1 space-y-0.5 text-[9.5px]">
@@ -256,17 +264,17 @@ function Anexo({ doc, anexo: a, primeiro }: { doc: DemonstrativoIntegral; anexo:
 
       <p className="mt-4 text-justify">{doc.textos.signatario}</p>
 
-      <p className="mt-3 text-center font-bold">DEMONSTRATIVO DAS DESPESAS INCORRIDAS NO EXERCÍCIO</p>
+      <p className="mt-3 text-center font-bold">{T('DEMONSTRATIVO DAS DESPESAS INCORRIDAS NO EXERCÍCIO')}</p>
       <p className="text-center font-bold">ORIGEM DOS RECURSOS (4): {origem}</p>
       <table className="mt-1 w-full border-collapse">
         <thead>
           <tr className="text-[9.5px] font-bold">
             <th className={celula}>CATEGORIA OU FINALIDADE DA DESPESA (8)</th>
-            <th className={celula}>DESPESAS CONTABILIZADAS NESTE EXERCÍCIO (R$)</th>
-            <th className={celula}>DESPESAS CONTABILIZADAS EM EXERCÍCIOS ANTERIORES E PAGAS NESTE EXERCÍCIO (R$) (H)</th>
-            <th className={celula}>DESPESAS CONTABILIZADAS NESTE EXERCÍCIO E PAGAS NESTE EXERCÍCIO (R$) (I)</th>
-            <th className={celula}>TOTAL DE DESPESAS PAGAS NESTE EXERCÍCIO (R$) (J= H + I)</th>
-            <th className={celula}>DESPESAS CONTABILIZADAS NESTE EXERCÍCIO A PAGAR EM EXERCÍCIOS SEGUINTES (R$)</th>
+            <th className={celula}>{T('DESPESAS CONTABILIZADAS NESTE EXERCÍCIO (R$)')}</th>
+            <th className={celula}>{T('DESPESAS CONTABILIZADAS EM EXERCÍCIOS ANTERIORES E PAGAS NESTE EXERCÍCIO (R$) (H)')}</th>
+            <th className={celula}>{T('DESPESAS CONTABILIZADAS NESTE EXERCÍCIO E PAGAS NESTE EXERCÍCIO (R$) (I)')}</th>
+            <th className={celula}>{T('TOTAL DE DESPESAS PAGAS NESTE EXERCÍCIO (R$) (J= H + I)')}</th>
+            <th className={celula}>{T('DESPESAS CONTABILIZADAS NESTE EXERCÍCIO A PAGAR EM EXERCÍCIOS SEGUINTES (R$)')}</th>
           </tr>
         </thead>
         <tbody>
@@ -288,14 +296,14 @@ function Anexo({ doc, anexo: a, primeiro }: { doc: DemonstrativoIntegral; anexo:
         ))}
       </div>
 
-      <p className="mt-4 text-center font-bold">DEMONSTRATIVO DO SALDO FINANCEIRO DO EXERCÍCIO</p>
+      <p className="mt-4 text-center font-bold">{T('DEMONSTRATIVO DO SALDO FINANCEIRO DO EXERCÍCIO')}</p>
       <table className="mt-1 w-full border-collapse break-inside-avoid">
         <tbody>
-          {linha('(G) TOTAL DE RECURSOS DISPONÍVEL NO EXERCÍCIO', a.G)}
-          {linha('(J) DESPESAS PAGAS NO EXERCÍCIO (H+I)', a.J)}
+          {linha(T('(G) TOTAL DE RECURSOS DISPONÍVEL NO EXERCÍCIO'), a.G)}
+          {linha(T('(J) DESPESAS PAGAS NO EXERCÍCIO (H+I)'), a.J)}
           {linha('(K) RECURSO PÚBLICO NÃO APLICADO [E – (J – F)]', a.K)}
           {linha('(L) VALOR DEVOLVIDO AO ÓRGÃO PÚBLICO', a.L)}
-          {linha('(M) VALOR AUTORIZADO PARA APLICAÇÃO NO EXERCÍCIO SEGUINTE (K – L)', a.M)}
+          {linha(T('(M) VALOR AUTORIZADO PARA APLICAÇÃO NO EXERCÍCIO SEGUINTE (K – L)'), a.M)}
         </tbody>
       </table>
 
@@ -322,4 +330,9 @@ function Linha({ r, x }: { r: string; x: string | null }) {
       <span className="min-w-0 flex-1 border-b border-black/50">{x ?? ' '}</span>
     </div>
   );
+}
+
+/** O mesmo anexo, de um período de prestação ao concedente (rota própria). */
+export function DemonstrativoPeriodoPagina() {
+  return <DemonstrativoIntegralPagina periodo />;
 }

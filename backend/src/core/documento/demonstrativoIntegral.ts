@@ -285,6 +285,12 @@ export interface PessoaDemonstrativo {
 export interface DadosDemonstrativo {
   tipoAjuste: TipoAjusteDemonstrativo;
   exercicio: number;
+  /**
+   * Recorte da prestação ao concedente (em geral um mês). Ausente = o
+   * exercício inteiro, que é o anexo anual. As colunas são as mesmas; o que
+   * muda é a régua: "neste período" no lugar de "neste exercício".
+   */
+  periodo?: { de: string; ate: string } | null;
   orgaoNome: string;
   municipio: string | null;
   entidade: { nome: string; cnpj: string | null; endereco: string | null };
@@ -367,6 +373,8 @@ export interface DemonstrativoIntegral {
   anexo: string;
   vocabulario: VocabularioDemonstrativo;
   exercicio: number;
+  /** Presente quando o anexo é de um período de prestação, não do exercício. */
+  periodo: { de: string; ate: string } | null;
   orgaoNome: string;
   entidade: DadosDemonstrativo['entidade'];
   responsavel: PessoaDemonstrativo;
@@ -406,7 +414,10 @@ function esferaDoTipo(tipo: string): Esfera | null {
 export function montarDemonstrativoIntegral(d: DadosDemonstrativo): DemonstrativoIntegral {
   const v = VOCABULARIO_DEMONSTRATIVO[d.tipoAjuste];
   const atribuir = atribuidor(d.esferasDoAjuste);
-  const periodo = { de: `${d.exercicio}-01-01`, ate: `${d.exercicio}-12-31` };
+  const periodo = d.periodo ?? { de: `${d.exercicio}-01-01`, ate: `${d.exercicio}-12-31` };
+  const brData = (iso: string) => iso.split('-').reverse().join('/');
+  const recorte = d.periodo ? `no período de ${brData(d.periodo.de)} a ${brData(d.periodo.ate)}` : `no exercício/${d.exercicio}`;
+  const seguinte = d.periodo ? 'nos períodos seguintes' : 'no exercício seguinte';
   const naoAtribuido: { oque: string; valor: number }[] = [];
   const naoAtribuir = (oque: string, valor: number) => {
     if (Math.abs(valor) >= 0.005) naoAtribuido.push({ oque, valor: cent(valor) });
@@ -592,6 +603,7 @@ export function montarDemonstrativoIntegral(d: DadosDemonstrativo): Demonstrativ
     anexo: v.anexo,
     vocabulario: v,
     exercicio: d.exercicio,
+    periodo: d.periodo ?? null,
     orgaoNome: d.orgaoNome,
     entidade: d.entidade,
     responsavel: d.responsavel,
@@ -601,7 +613,7 @@ export function montarDemonstrativoIntegral(d: DadosDemonstrativo): Demonstrativ
     textos: {
       signatario:
         `O(s) signatário(s), na qualidade de representante(s) da ${d.entidade.nome} vem indicar, na forma abaixo detalhada, ` +
-        `as despesas incorridas e pagas no exercício/${d.exercicio}${v.virgulaAntesDeBemComo ? ',' : ''} bem como as despesas a pagar no exercício seguinte.`,
+        `as despesas incorridas e pagas ${recorte}${v.virgulaAntesDeBemComo ? ',' : ''} bem como as despesas a pagar ${seguinte}.`,
       declaracao:
         'Declaro(amos), na qualidade de responsável(is) pela entidade supra epigrafada, sob as penas da Lei, que a despesa ' +
         `relacionada comprova a exata aplicação dos recursos recebidos para os fins indicados, conforme programa de trabalho aprovado, proposto ao ${v.orgaoNaDeclaracao}.`,

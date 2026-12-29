@@ -1,13 +1,16 @@
 import { PrismaClient } from '@prisma/client';
 import { definirClienteAuditoria, extensaoAuditoria } from './extensaoAuditoria';
 import { extensaoTenant } from './extensaoTenant';
+import { definirClientePeriodo, extensaoPeriodoFechado } from './extensaoPeriodoFechado';
 
 /**
  * Instância única do Prisma Client compartilhada pela aplicação.
  *
- * Duas extensions, nesta ordem:
+ * Três extensions, nesta ordem:
  * - **auditoria** preenche `criadoPor` e o órgão na criação, e grava a trilha
  *   de alterações e exclusões, lendo o contexto da requisição;
+ * - **período fechado** recusa gravar despesa, pagamento, receita e
+ *   transferência com data num período de prestação já fechado;
  * - **tenant** injeta o filtro por órgão em toda consulta às raízes.
  */
 const base = new PrismaClient({
@@ -17,6 +20,7 @@ const base = new PrismaClient({
 // A extension usa o client **sem** extensions para ler o estado anterior e
 // gravar a trilha; sem isso a própria gravação passaria pela extension.
 definirClienteAuditoria(base);
+definirClientePeriodo(base);
 
 /*
  * A ordem importa. `$extends` empilha: a última aplicada é a mais externa, ou
@@ -24,7 +28,7 @@ definirClienteAuditoria(base);
  * filtrar **antes** de a auditoria ler o estado anterior do registro — do
  * contrário a trilha leria uma linha que a requisição não podia enxergar.
  */
-export const prisma = base.$extends(extensaoAuditoria).$extends(extensaoTenant);
+export const prisma = base.$extends(extensaoAuditoria).$extends(extensaoPeriodoFechado).$extends(extensaoTenant);
 
 /**
  * Cliente **sem** o filtro por órgão — auditado, mas global.
@@ -39,4 +43,4 @@ export const prisma = base.$extends(extensaoAuditoria).$extends(extensaoTenant);
  * reprova. A autorização de quem chega aqui é a marca `Usuario.suporte`,
  * conferida em `SuporteUseCases`.
  */
-export const prismaGlobal = base.$extends(extensaoAuditoria);
+export const prismaGlobal = base.$extends(extensaoAuditoria).$extends(extensaoPeriodoFechado);

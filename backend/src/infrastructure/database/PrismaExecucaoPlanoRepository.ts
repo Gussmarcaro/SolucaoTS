@@ -26,7 +26,7 @@ export class PrismaExecucaoPlanoRepository implements IExecucaoPlanoRepository {
     }));
   }
 
-  async executadoPorCategoria(ajusteId: string, ano: number) {
+  async executadoPorCategoria(ajusteId: string, anos: number[]) {
     /*
      * As notas chegam pelas prestações do ajuste.
      *
@@ -40,7 +40,7 @@ export class PrismaExecucaoPlanoRepository implements IExecucaoPlanoRepository {
      */
     const notas = await prisma.documentoFiscal.findMany({
       where: {
-        prestacao: { ajusteId, ano },
+        prestacao: { ajusteId, ano: { in: anos } },
         // Sem categoria não há como classificar; e ela é obrigatória na nota,
         // então isto só alcança dado anterior à regra.
         categoriaDespesaTipo: { gt: 0 },

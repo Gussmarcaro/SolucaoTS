@@ -21,6 +21,7 @@ export interface IExecucaoPlanoRepository {
    */
   executadoPorCategoria(
     ajusteId: string,
-    ano: number,
+    /** Exercícios das prestações somadas — ver `exerciciosDaExecucao`. */
+    anos: number[],
   ): Promise<{ categoriaDespesaTipo: number; valor: number }[]>;
 }

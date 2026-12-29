@@ -308,6 +308,7 @@ model Cliente {
   lancamentosExtrato    LancamentoExtrato[]
   gruposConciliacao     ConciliacaoGrupo[]
   transferenciasConta   TransferenciaConta[]
+  periodosPrestacao     PeriodoPrestacao[]
   contasBancarias       ContaBancaria[]
   negativasAjuste       NegativaAjuste[]
 
@@ -853,6 +854,12 @@ model Ajuste {
   periodicidade          Periodicidade
   status                 StatusAjuste  @default(EM_ELABORACAO)
 
+  /// Competências do plano fixadas pelo concedente ('AAAA-MM'), quando não
+  /// seguem a vigência. Catanduva, por exemplo, fixa jan–dez mesmo com a
+  /// vigência começando em dezembro. Nulas = deriva da vigência (mesesEfetivos).
+  competenciaInicial String? @db.VarChar(7)
+  competenciaFinal   String? @db.VarChar(7)
+
   // Previsão por fontes de recursos — quanto do valor global vem de cada esfera
   previsaoFederal   Decimal? @db.Decimal(15, 2)
   previsaoEstadual  Decimal? @db.Decimal(15, 2)
@@ -921,6 +928,7 @@ model Ajuste {
   receitas            Receita[]
   despesas            DocumentoFiscal[]
   transferenciasConta TransferenciaConta[]
+  periodosPrestacao   PeriodoPrestacao[]
 
   @@unique([clienteId, codigoAjuste])
   @@index([entidadeBeneficiariaId])
@@ -2797,4 +2805,36 @@ model TransferenciaConta {
 
   @@index([clienteId, data])
   @@index([ajusteId, data])
+}
+
+enum SituacaoPeriodoPrestacao {
+  ABERTO
+  FECHADO
+}
+
+/// Período da prestação de contas **ao concedente** (a prefeitura), em
+/// geral um mês: 14/12/2026 a 31/12/2026, depois 01/01/2027 a 31/01/2027…
+/// Não é a prestação anual do Audesp (PrestacaoContas): é o recorte em que a
+/// entidade presta contas mês a mês, e de onde saem o RP e a relação das
+/// despesas. Fechado, trava os lançamentos com data dentro dele.
+model PeriodoPrestacao {
+  id         String                   @id @default(uuid()) @db.Uuid
+  clienteId  String                   @db.Uuid
+  ajusteId   String                   @db.Uuid
+  inicio     DateTime                 @db.Date
+  fim        DateTime                 @db.Date
+  situacao   SituacaoPeriodoPrestacao @default(ABERTO)
+  observacao String?
+  fechadoEm  DateTime?
+  fechadoPor String?                  @db.Uuid
+
+  criadoPor    String?  @db.Uuid
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  cliente Cliente @relation(fields: [clienteId], references: [id])
+  ajuste  Ajuste  @relation(fields: [ajusteId], references: [id])
+
+  @@unique([ajusteId, inicio])
+  @@index([clienteId, ajusteId])
 }

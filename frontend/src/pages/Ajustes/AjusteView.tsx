@@ -147,6 +147,14 @@ export function AjusteView({ ajuste }: { ajuste: Ajuste }) {
         <div className="col-span-2 sm:col-span-2">
           <Campo label="Vigência" valor={vigencia} />
         </div>
+        {ajuste.competenciaInicial && ajuste.competenciaFinal && (
+          <div className="col-span-2 sm:col-span-2">
+            <Campo
+              label="Competências do plano"
+              valor={`${ajuste.competenciaInicial.split('-').reverse().join('/')} a ${ajuste.competenciaFinal.split('-').reverse().join('/')}`}
+            />
+          </div>
+        )}
         <div className="col-span-2 sm:col-span-3 lg:col-span-4">
           <Campo label="Objeto" valor={ajuste.objeto} />
         </div>

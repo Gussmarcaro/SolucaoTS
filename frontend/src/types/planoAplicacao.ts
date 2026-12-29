@@ -79,3 +79,22 @@ export function rotuloJanela(ano: number, j: JanelaDoExercicio): string {
   const periodo = j.primeiro === j.ultimo ? de : `${de} a ${ate}`;
   return `${periodo} · ${j.meses} ${j.meses === 1 ? 'competência' : 'competências'}`;
 }
+
+/**
+ * As competências do plano fixadas pelo concedente, quando houver — espelho de
+ * `vigenciaDoPlano` do core. Devolve datas que cobrem os meses inteiros, para
+ * `janelaDoExercicio` e o cronograma não precisarem saber da substituição.
+ */
+export function vigenciaDoPlano(a: {
+  vigenciaInicial: string | null;
+  vigenciaFinal: string | null;
+  competenciaInicial?: string | null;
+  competenciaFinal?: string | null;
+}): { inicial: string | null; final: string | null } {
+  const comp = /^(\d{4})-(\d{2})$/;
+  const ci = a.competenciaInicial ? comp.exec(a.competenciaInicial) : null;
+  const cf = a.competenciaFinal ? comp.exec(a.competenciaFinal) : null;
+  if (!ci || !cf) return { inicial: a.vigenciaInicial, final: a.vigenciaFinal };
+  const ultimo = new Date(Date.UTC(Number(cf[1]), Number(cf[2]), 0)).getUTCDate();
+  return { inicial: `${ci[1]}-${ci[2]}-01`, final: `${cf[1]}-${cf[2]}-${String(ultimo).padStart(2, '0')}` };
+}

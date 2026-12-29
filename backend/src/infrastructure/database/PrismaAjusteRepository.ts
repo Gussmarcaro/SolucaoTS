@@ -27,6 +27,8 @@ const selecao = {
   dataAssinatura: true,
   vigenciaInicial: true,
   vigenciaFinal: true,
+  competenciaInicial: true,
+  competenciaFinal: true,
   periodicidade: true,
   status: true,
   previsaoFederal: true,
@@ -114,6 +116,8 @@ function toDomain(row: Row): Ajuste {
     dataAssinatura: paraDataISO(row.dataAssinatura),
     vigenciaInicial: row.vigenciaInicial ? paraDataISO(row.vigenciaInicial) : null,
     vigenciaFinal: row.vigenciaFinal ? paraDataISO(row.vigenciaFinal) : null,
+    competenciaInicial: row.competenciaInicial,
+    competenciaFinal: row.competenciaFinal,
     periodicidade: row.periodicidade as Periodicidade,
     status: row.status as StatusAjuste,
 
@@ -189,6 +193,8 @@ function toData(dados: DadosAjuste) {
     dataAssinatura: dados.dataAssinatura,
     vigenciaInicial: dados.vigenciaInicial,
     vigenciaFinal: dados.vigenciaFinal,
+    competenciaInicial: dados.competenciaInicial,
+    competenciaFinal: dados.competenciaFinal,
     periodicidade: dados.periodicidade,
     status: dados.status,
 

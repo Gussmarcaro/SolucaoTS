@@ -1,7 +1,9 @@
 import { usePermissoes } from '@/contexts/PermissoesContext';
 import { useAbrirNovoPelaUrl } from '@/hooks/useAbrirNovoPelaUrl';
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { cn } from '@/lib/cn';
+import { PeriodosPrestacao } from './Periodos';
 import { AlertCircle, ChevronLeft, ChevronRight, FileSpreadsheet, FolderOpen, Loader2, Plus, Search } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Button } from '@/components/ui/Button';
@@ -44,6 +46,9 @@ export function PrestacaoContas() {
   // Esconder o botão é conveniência; quem barra a gravação é o servidor.
   const podeEditar = usePermissoes().pode('PRESTACAO_CONTAS', 'EDICAO');
   const navigate = useNavigate();
+  // A aba vai no endereço: voltar do RP de um período cai de novo nos períodos.
+  const [parametros, setParametros] = useSearchParams();
+  const aba = parametros.get('aba') === 'periodos' ? 'periodos' : 'anual';
   const [pageSize, setPageSize] = usePageSize('prestacoes');
   const [busca, setBusca] = useState('');
   const [status, setStatus] = useState('');
@@ -103,6 +108,41 @@ export function PrestacaoContas() {
         }
       />
 
+      {/*
+        Duas prestações diferentes, e por isso duas abas: a ANUAL vai ao
+        TCESP (Audesp); a de PERÍODOS é a que a entidade entrega ao concedente
+        mês a mês, com o RP e a relação de despesas de cada período.
+      */}
+      <div className="mb-4 flex gap-1 border-b border-ink-200 dark:border-ink-700">
+        {(
+          [
+            ['anual', 'Anual (Audesp)'],
+            ['periodos', 'Períodos (concedente)'],
+          ] as const
+        ).map(([id, rotulo]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setParametros(id === 'anual' ? {} : { aba: id }, { replace: true })}
+            className={cn(
+              'focus-ring -mb-px border-b-2 px-4 py-2 text-sm font-medium transition-colors',
+              aba === id
+                ? 'border-brand-600 text-brand-700 dark:border-brand-400 dark:text-brand-300'
+                : 'border-transparent text-ink-500 hover:text-ink-700 dark:text-ink-400 dark:hover:text-ink-200',
+            )}
+          >
+            {rotulo}
+          </button>
+        ))}
+      </div>
+
+      {aba === 'periodos' && (
+        <div className="rounded-2xl border border-ink-200/70 bg-white p-5 shadow-card dark:border-ink-800/70 dark:bg-ink-900">
+          <PeriodosPrestacao podeEditar={podeEditar} />
+        </div>
+      )}
+
+      {aba === 'anual' && (
       <div className="overflow-hidden rounded-2xl border border-ink-200/70 bg-white shadow-card dark:border-ink-800/70 dark:bg-ink-900">
         <div className="flex flex-col gap-3 border-b border-ink-100 p-4 dark:border-ink-800 sm:flex-row sm:items-center sm:justify-between">
           <div className="relative max-w-md flex-1">
@@ -196,6 +236,7 @@ export function PrestacaoContas() {
           </div>
         </div>
       </div>
+      )}
 
       <Modal open={novo} onClose={() => setNovo(false)} title="Nova Prestação de Contas" subtitle="Prestação anual e consolidada (descritor mês = 12)." size="lg">
         <NovaPrestacaoForm

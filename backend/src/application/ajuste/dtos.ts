@@ -16,6 +16,9 @@ export interface CriarAjusteDTO {
   dataAssinatura: string;
   vigenciaInicial?: string | null;
   vigenciaFinal?: string | null;
+  /** 'AAAA-MM' — competências do plano fixadas pelo concedente. */
+  competenciaInicial?: string | null;
+  competenciaFinal?: string | null;
   periodicidade: Periodicidade;
   status?: StatusAjuste;
 
@@ -73,6 +76,8 @@ export interface DadosAjuste {
   dataAssinatura: Date;
   vigenciaInicial: Date | null;
   vigenciaFinal: Date | null;
+  competenciaInicial: string | null;
+  competenciaFinal: string | null;
   periodicidade: Periodicidade;
   status: StatusAjuste;
 

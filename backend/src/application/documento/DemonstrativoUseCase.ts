@@ -12,6 +12,10 @@ export interface IDemonstrativoRepository {
     prestacaoId: string,
     saldoInformado: Partial<Record<Esfera, number>> | null,
   ): Promise<DadosDemonstrativo | null>;
+  dadosDoPeriodo(
+    periodoId: string,
+    saldoInformado: Partial<Record<Esfera, number>> | null,
+  ): Promise<DadosDemonstrativo | null>;
 }
 
 /**
@@ -29,6 +33,13 @@ export class DemonstrativoUseCase {
   async execute(prestacaoId: string, saldoAnterior?: string): Promise<DemonstrativoIntegral> {
     const dados = await this.repo.dados(prestacaoId, lerSaldo(saldoAnterior));
     if (!dados) throw new NotFoundError('Prestação não encontrada.');
+    return montarDemonstrativoIntegral(dados);
+  }
+
+  /** O mesmo anexo, recortado por um período de prestação ao concedente. */
+  async doPeriodo(periodoId: string, saldoAnterior?: string): Promise<DemonstrativoIntegral> {
+    const dados = await this.repo.dadosDoPeriodo(periodoId, lerSaldo(saldoAnterior));
+    if (!dados) throw new NotFoundError('Período não encontrado.');
     return montarDemonstrativoIntegral(dados);
   }
 }

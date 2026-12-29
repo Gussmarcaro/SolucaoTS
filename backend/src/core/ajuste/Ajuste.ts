@@ -48,6 +48,9 @@ export interface Ajuste {
   dataAssinatura: string; // 'YYYY-MM-DD'
   vigenciaInicial: string | null;
   vigenciaFinal: string | null;
+  /** 'AAAA-MM' — competências do plano fixadas pelo concedente; nulas = pela vigência. */
+  competenciaInicial: string | null;
+  competenciaFinal: string | null;
   periodicidade: Periodicidade;
   status: StatusAjuste;
 

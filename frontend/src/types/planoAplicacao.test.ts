@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { janelaDoExercicio, rotuloJanela } from './planoAplicacao';
+import { janelaDoExercicio, rotuloJanela, vigenciaDoPlano } from './planoAplicacao';
 
 /**
  * Competências do plano — **duplicadas de propósito, e por isso testadas**.
@@ -118,5 +118,28 @@ describe('rotuloJanela', () => {
   it('não escreve "jul a jul" quando é um mês só', () => {
     const j = janelaDoExercicio(2026, '2026-07-01', '2026-07-31')!;
     expect(rotuloJanela(2026, j)).toBe('jul/2026 · 1 competência');
+  });
+});
+
+describe('vigenciaDoPlano — competências fixadas pelo concedente', () => {
+  const ajuste = {
+    vigenciaInicial: '2026-12-12',
+    vigenciaFinal: '2027-12-11',
+    competenciaInicial: '2027-01',
+    competenciaFinal: '2027-12',
+  };
+
+  it('com jan–dez/2027, o plano tem doze meses em 2027 e nenhum em 2026 (igual ao servidor)', () => {
+    const v = vigenciaDoPlano(ajuste);
+    expect(v).toEqual({ inicial: '2027-01-01', final: '2027-12-31' });
+    expect(janelaDoExercicio(2027, v.inicial, v.final)).toMatchObject({ primeiro: 1, ultimo: 12, meses: 12 });
+    expect(janelaDoExercicio(2026, v.inicial, v.final)).toBeNull();
+  });
+
+  it('sem competências, segue a vigência', () => {
+    expect(vigenciaDoPlano({ ...ajuste, competenciaInicial: null, competenciaFinal: null })).toEqual({
+      inicial: '2026-12-12',
+      final: '2027-12-11',
+    });
   });
 });

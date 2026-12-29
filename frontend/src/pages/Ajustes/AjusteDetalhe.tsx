@@ -18,6 +18,7 @@ import { ExecucaoPlanoTab } from './tabs/ExecucaoPlanoTab';
 import { CronogramaTab } from './tabs/CronogramaTab';
 import { ProgramasMetasTab } from './tabs/ProgramasMetasTab';
 import { BensAjusteTab } from './tabs/BensAjusteTab';
+import { vigenciaDoPlano } from '@/types/planoAplicacao';
 
 type TabKey = 'dados' | 'termos' | 'empenhos' | 'metas' | 'plano' | 'cronograma' | 'execucao' | 'bens';
 
@@ -146,8 +147,10 @@ export function AjusteDetalhe() {
         {aba === 'plano' && (
           <PlanoAplicacaoTab
             ajusteId={ajuste.id}
-            vigenciaInicial={ajuste.vigenciaInicial}
-            vigenciaFinal={ajuste.vigenciaFinal}
+            // Com competências fixadas pelo concedente, o plano as segue no
+            // lugar da vigência — ver `vigenciaDoPlano`.
+            vigenciaInicial={vigenciaDoPlano(ajuste).inicial}
+            vigenciaFinal={vigenciaDoPlano(ajuste).final}
             valorDoAjuste={ajuste.valorGlobalEfetivo ?? ajuste.valorGlobal}
           />
         )}
@@ -155,8 +158,8 @@ export function AjusteDetalhe() {
         {aba === 'cronograma' && (
           <CronogramaTab
             ajusteId={ajuste.id}
-            vigenciaInicial={ajuste.vigenciaInicial}
-            vigenciaFinal={ajuste.vigenciaFinal}
+            vigenciaInicial={vigenciaDoPlano(ajuste).inicial}
+            vigenciaFinal={vigenciaDoPlano(ajuste).final}
           />
         )}
         {aba === 'bens' && <BensAjusteTab ajusteId={ajuste.id} />}

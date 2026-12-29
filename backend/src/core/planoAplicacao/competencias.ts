@@ -97,3 +97,58 @@ export function janelaDoExercicio(
   const meses = ultimo - primeiro + 1;
   return { primeiro, ultimo, meses, parcial: meses < 12 };
 }
+
+/**
+ * As competências do plano fixadas pelo concedente, quando não seguem a vigência.
+ *
+ * A regra da vigência (`janelaEfetiva`) é a do TCESP, e continua valendo por
+ * padrão. Mas há concedente que fixa o plano no ano civil: Catanduva celebra em
+ * 12/12/2026 e fixa cronograma e execução de **jan/2027 a dez/2027**. Nesse
+ * caso a vigência continua sendo a do termo (é ela que vai ao Audesp), e o
+ * plano passa a ser lido destas duas competências.
+ *
+ * Devolve datas que **cobrem os meses inteiros** — 01/01/2027 a 31/12/2027 —,
+ * porque a regra da ponta (o dia decide se o mês entra) então não tem o que
+ * decidir: o resto do cálculo não precisa saber que houve substituição.
+ */
+export function vigenciaDoPlano(a: {
+  vigenciaInicial: string | null;
+  vigenciaFinal: string | null;
+  competenciaInicial?: string | null;
+  competenciaFinal?: string | null;
+}): { inicial: string | null; final: string | null } {
+  const comp = /^(\d{4})-(\d{2})$/;
+  const ci = a.competenciaInicial && comp.exec(a.competenciaInicial);
+  const cf = a.competenciaFinal && comp.exec(a.competenciaFinal);
+  if (!ci || !cf) return { inicial: a.vigenciaInicial, final: a.vigenciaFinal };
+  const ultimo = new Date(Date.UTC(Number(cf[1]), Number(cf[2]), 0)).getUTCDate();
+  return { inicial: `${ci[1]}-${ci[2]}-01`, final: `${cf[1]}-${cf[2]}-${String(ultimo).padStart(2, '0')}` };
+}
+
+/**
+ * De quais exercícios vem a execução que se compara com o plano de um ano.
+ *
+ * Sem competências fixadas, é o próprio ano. Com elas, o que a vigência tem
+ * **antes** da primeira competência conta no primeiro ano do plano, e o que
+ * tem **depois** da última conta no último — é a decisão de Catanduva: a
+ * despesa de 14/12/2026 entra em jan/2027, porque não há plano em 2026.
+ */
+export function exerciciosDaExecucao(
+  ano: number,
+  a: {
+    vigenciaInicial: string | null;
+    vigenciaFinal: string | null;
+    competenciaInicial?: string | null;
+    competenciaFinal?: string | null;
+  },
+): number[] {
+  const ci = a.competenciaInicial ? Number(a.competenciaInicial.slice(0, 4)) : null;
+  const cf = a.competenciaFinal ? Number(a.competenciaFinal.slice(0, 4)) : null;
+  if (!ci || !cf) return [ano];
+  const anos = new Set([ano]);
+  const vi = a.vigenciaInicial ? Number(a.vigenciaInicial.slice(0, 4)) : null;
+  const vf = a.vigenciaFinal ? Number(a.vigenciaFinal.slice(0, 4)) : null;
+  if (ano === ci && vi && vi < ci) for (let y = vi; y < ci; y++) anos.add(y);
+  if (ano === cf && vf && vf > cf) for (let y = cf + 1; y <= vf; y++) anos.add(y);
+  return [...anos].sort();
+}

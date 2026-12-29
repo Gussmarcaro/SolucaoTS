@@ -2,6 +2,7 @@ import type { IAjusteRepository } from '@/application/ajuste/IAjusteRepository';
 import type { IExecucaoPlanoRepository } from './IExecucaoPlanoRepository';
 import type { ExecucaoPlano, LinhaExecucaoPlano } from './dtos';
 import { BusinessError, NotFoundError } from '@/shared/errors';
+import { exerciciosDaExecucao } from '@/core/planoAplicacao/competencias';
 
 /**
  * Execução × Plano — quanto de cada categoria já foi gasto.
@@ -22,14 +23,16 @@ export class ExecucaoPlanoUseCase {
   ) {}
 
   async execute(ajusteId: string, ano: number): Promise<ExecucaoPlano> {
-    if (!(await this.ajustes.buscarPorId(ajusteId)))
-      throw new NotFoundError('Ajuste não encontrado.');
+    const ajuste = await this.ajustes.buscarPorId(ajusteId);
+    if (!ajuste) throw new NotFoundError('Ajuste não encontrado.');
     if (!Number.isInteger(ano) || ano < 2000 || ano > 2100)
       throw new BusinessError('Exercício inválido.');
 
     const [planejado, executado] = await Promise.all([
       this.repo.planejadoPorCategoria(ajusteId, ano),
-      this.repo.executadoPorCategoria(ajusteId, ano),
+      // Com competências fixadas (jan–dez), a despesa de antes da primeira
+      // conta no primeiro ano do plano — a de dez/2026 entra em 2027.
+      this.repo.executadoPorCategoria(ajusteId, exerciciosDaExecucao(ano, ajuste)),
     ]);
 
     /*

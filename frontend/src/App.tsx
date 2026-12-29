@@ -61,6 +61,14 @@ const DemonstrativoIntegralPagina = pagina(
   () => import('@/pages/Documentos/Demonstrativo'),
   'DemonstrativoIntegralPagina',
 );
+const DemonstrativoPeriodoPagina = pagina(
+  () => import('@/pages/Documentos/Demonstrativo'),
+  'DemonstrativoPeriodoPagina',
+);
+const DespesasPeriodoPagina = pagina(
+  () => import('@/pages/PrestacaoContas/DespesasPeriodo'),
+  'DespesasPeriodoPagina',
+);
 const DocumentoOficial = lazy(() =>
   import('@/pages/Documentos').then((m) => ({ default: m.DocumentoOficial })),
 );
@@ -345,6 +353,22 @@ export default function App() {
             element={
               <RequerPermissao recurso="PRESTACAO_CONTAS">
                 <RelacaoTransferidosPagina />
+              </RequerPermissao>
+            }
+          />
+          <Route
+            path="/prestacao-contas/periodos/:id/demonstrativo"
+            element={
+              <RequerPermissao recurso="PRESTACAO_CONTAS">
+                <DemonstrativoPeriodoPagina />
+              </RequerPermissao>
+            }
+          />
+          <Route
+            path="/prestacao-contas/periodos/:id/despesas"
+            element={
+              <RequerPermissao recurso="PRESTACAO_CONTAS">
+                <DespesasPeriodoPagina />
               </RequerPermissao>
             }
           />

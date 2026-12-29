@@ -5,7 +5,7 @@ import type { DadosPlanoItem, PlanoDigitadoDTO, ResultadoImportacaoPlano } from 
 import { BusinessError, NotFoundError } from '@/shared/errors';
 import { CATEGORIA_DESPESA_CODIGOS } from '@/core/dominio/tabelasFaseV';
 import { parsePlanoAplicacao } from '@/infrastructure/parsers/parsePlanoAplicacao';
-import { janelaDoExercicio } from '@/core/planoAplicacao/competencias';
+import { janelaDoExercicio, vigenciaDoPlano } from '@/core/planoAplicacao/competencias';
 
 export class PlanoAplicacaoUseCases {
   constructor(
@@ -57,11 +57,16 @@ export class PlanoAplicacaoUseCases {
      * do exercício não batia com o valor global, e o "execução × plano"
      * comparava a despesa real contra um teto que não existe.
      */
-    const janela = janelaDoExercicio(ano, ajuste.vigenciaInicial, ajuste.vigenciaFinal);
+    // As competências fixadas pelo concedente, quando houver, valem no lugar
+    // das derivadas da vigência (Catanduva: jan–dez com vigência de dezembro).
+    const doPlano = vigenciaDoPlano(ajuste);
+    const janela = janelaDoExercicio(ano, doPlano.inicial, doPlano.final);
     if (!janela)
       throw new BusinessError(
-        `O exercício ${ano} está fora da vigência do ajuste` +
-          `${ajuste.vigenciaInicial && ajuste.vigenciaFinal ? ` (${ajuste.vigenciaInicial} a ${ajuste.vigenciaFinal})` : ''}.`,
+        ajuste.competenciaInicial && ajuste.competenciaFinal
+          ? `O exercício ${ano} está fora das competências do plano (${ajuste.competenciaInicial} a ${ajuste.competenciaFinal}).`
+          : `O exercício ${ano} está fora da vigência do ajuste` +
+              `${ajuste.vigenciaInicial && ajuste.vigenciaFinal ? ` (${ajuste.vigenciaInicial} a ${ajuste.vigenciaFinal})` : ''}.`,
       );
 
     const itens: DadosPlanoItem[] = [];

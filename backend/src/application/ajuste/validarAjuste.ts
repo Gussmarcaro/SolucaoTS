@@ -66,6 +66,26 @@ export function normalizarEValidarAjuste(input: CriarAjusteDTO): DadosAjuste {
       throw new BusinessError('O fim da vigência não pode ser anterior ao início.');
   }
 
+  /*
+   * Competências do plano fixadas pelo concedente (Catanduva: jan–dez), no
+   * lugar das derivadas da vigência. As duas ou nenhuma: uma ponta só não diz
+   * onde o plano termina, e a tela não teria o que mostrar.
+   */
+  const competencia = (v: unknown, nome: string): string | null => {
+    const t = typeof v === 'string' ? v.trim() : '';
+    if (!t) return null;
+    const m = /^(\d{4})-(\d{2})$/.exec(t);
+    if (!m || Number(m[2]) < 1 || Number(m[2]) > 12)
+      throw new BusinessError(`${nome} do plano inválida: use mês/ano.`);
+    return t;
+  };
+  const competenciaInicial = competencia(input.competenciaInicial, 'Competência inicial');
+  const competenciaFinal = competencia(input.competenciaFinal, 'Competência final');
+  if (!!competenciaInicial !== !!competenciaFinal)
+    throw new BusinessError('Informe as duas competências do plano (inicial e final), ou nenhuma.');
+  if (competenciaInicial && competenciaFinal && competenciaFinal < competenciaInicial)
+    throw new BusinessError('A competência final do plano é anterior à inicial.');
+
   const valor =
     typeof input.valorGlobal === 'string' ? Number(input.valorGlobal) : input.valorGlobal;
   if (!Number.isFinite(valor) || valor < 0) throw new BusinessError('Valor global inválido.');
@@ -283,6 +303,8 @@ export function normalizarEValidarAjuste(input: CriarAjusteDTO): DadosAjuste {
     dataAssinatura,
     vigenciaInicial,
     vigenciaFinal,
+    competenciaInicial,
+    competenciaFinal,
     periodicidade: input.periodicidade,
     status,
 
