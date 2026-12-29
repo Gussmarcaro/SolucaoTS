@@ -65,6 +65,16 @@ export class PlanoAplicacaoUseCases {
       );
 
     const itens: DadosPlanoItem[] = [];
+    /*
+     * Uma subcategoria pode ter **mais de uma** classificação AUDESP — o item
+     * 1.2 "Benefícios" do plano de trabalho é vale-alimentação e
+     * vale-transporte, e o AUDESP os recebe em linhas separadas. Cada uma chega
+     * aqui como uma linha com a mesma rubrica e outra categoria.
+     *
+     * A mesma rubrica com a **mesma** categoria duas vezes não é isso: é a
+     * mesma linha partida, e gravá-la dobraria o mês sem ninguém ver.
+     */
+    const vistas = new Set<string>();
     for (const linha of input.itens ?? []) {
       const categoria = linha.categoria?.trim() ?? '';
       const subcategoria = linha.subcategoria?.trim() ?? '';
@@ -107,6 +117,14 @@ export class PlanoAplicacaoUseCases {
           : Number(linha.categoriaDespesaTipo);
       if (cat !== null && !CATEGORIA_DESPESA_CODIGOS.has(cat))
         throw new BusinessError(`Categoria de Despesa AUDESP inexistente em ${subcategoria}: ${cat}.`);
+
+      const chave = `${categoria.toLowerCase()}\u0000${subcategoria.toLowerCase()}\u0000${cat ?? ''}`;
+      if (vistas.has(chave))
+        throw new BusinessError(
+          `"${subcategoria}" aparece duas vezes com a mesma Categoria de Despesa AUDESP. ` +
+            'Some os valores numa linha só.',
+        );
+      vistas.add(chave);
 
       for (let mes = janela.primeiro; mes <= janela.ultimo; mes++) {
         itens.push({

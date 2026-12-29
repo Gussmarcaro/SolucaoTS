@@ -709,6 +709,15 @@ O plano é gravado **uma linha por rubrica e mês**, e a leitura ordenava por `c
   - Desabilitada no extremo em vez de escondida: botão que some faz a coluna mudar de largura a cada linha, e o olho persegue o movimento.
 - **`npm run plano:ordem` é o atalho, não a regra.** Numera os planos já gravados pela ordem do modelo de 16 seções, para quem o segue não ter de redigitar. Simula por padrão (`-- --executar` grava). Duas recusas deliberadas: **não toca em ajuste que já tem ordem** (seria desfazer escolha feita à mão), e **numera todas as rubricas, não só as reconhecidas** — numerar só as do modelo deixaria as demais em `0`, que ordena *antes* de `1`, e as categorias próprias da entidade saltariam para o topo. O reconhecimento é pelo nome, então erra em quem renomeou: por isso é atalho, e as setas continuam sendo a resposta.
 
+### Uma subcategoria, mais de uma classificação AUDESP
+
+O item 1.2 "Benefícios" é vale-alimentação **e** vale-transporte, e o AUDESP os recebe como duas linhas com o mesmo código, cada uma com seu valor. O banco já aceitava (não há chave única em `PlanoAplicacaoItem`); quem fundia as duas era a tela, que agrupava por subcategoria ao reabrir — salvar de novo apagava a segunda.
+
+- **No formulário, cada subcategoria tem uma lista de classificações**; o **+** da linha acrescenta outra, que aparece logo abaixo com o mesmo número do item. Ao gravar, vira uma linha do plano por classificação.
+- **A mesma classificação duas vezes na mesma subcategoria é recusada** (tela e servidor): é a mesma linha partida, e gravaria o mês em dobro.
+- `rubricasDoOrgao` distingue também pela classificação, senão o recorte de categorias da Despesa perderia a segunda. O Cronograma **soma** as classificações do mês antes de tomar o maior mês.
+- Coberto por `tests/planoClassificacoes.test.ts`, sem banco.
+
 ### O formulário abria zerado sobre um plano gravado
 
 `PlanoDigitado` semeia o estado no `useState` inicial, **uma vez só**, e era montado antes de o plano chegar da API. A lista chegava depois e o formulário nunca a via: abria com o modelo em branco sobre um plano que estava salvo — e a grade logo abaixo mostrava os valores, o que fazia parecer que o formulário os tinha perdido.

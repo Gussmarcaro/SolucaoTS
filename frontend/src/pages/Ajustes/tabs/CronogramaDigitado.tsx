@@ -100,6 +100,19 @@ export function CronogramaDigitado({
    * transformaria o quadro num campo de rolagem vazio.
    */
   const rubricas = useMemo(() => {
+    /*
+     * Soma por mês **antes** de tomar o maior mês.
+     *
+     * A subcategoria pode ter mais de uma classificação AUDESP (Benefícios =
+     * vale-alimentação + vale-transporte), e cada uma é uma linha do plano no
+     * mesmo mês. Tomar o maior valor linha a linha mostraria só a classificação
+     * maior, e o cronograma pediria menos do que o plano prevê.
+     */
+    const porMes = new Map<string, number>();
+    for (const i of plano) {
+      const km = `${chaveRubrica(i.categoria, i.subcategoria)}@${i.ano}-${i.mes}`;
+      porMes.set(km, (porMes.get(km) ?? 0) + i.valor);
+    }
     const vistas = new Map<string, { categoria: string; subcategoria: string; mensal: number }>();
     for (const i of plano) {
       const k = chaveRubrica(i.categoria, i.subcategoria);
@@ -107,7 +120,7 @@ export function CronogramaDigitado({
       vistas.set(k, {
         categoria: i.categoria,
         subcategoria: i.subcategoria,
-        mensal: Math.max(atual?.mensal ?? 0, i.valor),
+        mensal: Math.max(atual?.mensal ?? 0, porMes.get(`${k}@${i.ano}-${i.mes}`) ?? 0),
       });
     }
     // Mantém a ordem do modelo, e não a alfabética: é assim que o quadro é lido.

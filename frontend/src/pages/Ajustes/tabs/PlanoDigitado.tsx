@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { AlertCircle, ChevronDown, ChevronUp, Loader2, Plus, Trash2 } from 'lucide-react';
+import { AlertCircle, ChevronDown, ChevronUp, Loader2, Plus, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { dataBr, formatarMoeda, mascaraMoeda, moedaParaNumero } from '@/lib/masks';
@@ -14,12 +14,26 @@ import { CATEGORIA_DESPESA } from '@/lib/dominiosFaseV';
 import { apenasDigitos } from '@/lib/masks';
 import type { PlanoItem } from '@/types/ajusteCsv';
 
-/** Linha da grade: uma subcategoria com seu valor e sua categoria AUDESP. */
+/** Uma classificação AUDESP da subcategoria, com o valor mensal dela. */
+interface Classe {
+  id: string;
+  categoriaDespesa: string;
+  valor: string;
+}
+
+/**
+ * Linha da grade: uma subcategoria e as classificações AUDESP dela.
+ *
+ * **Normalmente uma, às vezes mais.** O item 1.2 "Benefícios" do plano de
+ * trabalho é vale-alimentação **e** vale-transporte, e o AUDESP os recebe como
+ * duas linhas com o mesmo código: cada classificação tem o seu valor, e é por
+ * ela que a nota fiscal se reconhece no plano. Uma classificação só obrigaria
+ * a partir o item em dois e renumerar o quadro inteiro.
+ */
 interface Linha {
   id: string;
   subcategoria: string;
-  valor: string;
-  categoriaDespesa: string;
+  classes: Classe[];
 }
 
 interface Grupo {
@@ -30,6 +44,8 @@ interface Grupo {
 
 let seq = 0;
 const novoId = () => `l${++seq}`;
+const novaClasse = (categoriaDespesa = '', valor = ''): Classe => ({ id: novoId(), categoriaDespesa, valor });
+const novaLinha = (subcategoria = ''): Linha => ({ id: novoId(), subcategoria, classes: [novaClasse()] });
 
 /**
  * Monta os grupos a partir do que está gravado, preservando a ordem.
@@ -43,12 +59,7 @@ function gruposIniciais(itens: PlanoItem[]): Grupo[] {
     return PLANO_PADRAO.map((g) => ({
       id: novoId(),
       categoria: g.categoria,
-      linhas: g.subcategorias.map((s) => ({
-        id: novoId(),
-        subcategoria: s,
-        valor: '',
-        categoriaDespesa: '',
-      })),
+      linhas: g.subcategorias.map((s) => novaLinha(s)),
     }));
   }
 
@@ -58,25 +69,28 @@ function gruposIniciais(itens: PlanoItem[]): Grupo[] {
    * (vigência começando em julho), e a média mostraria um número que não
    * corresponde a mês nenhum.
    */
-  const porGrupo = new Map<string, Map<string, { valor: number; categoria: number | null }>>();
+  // categoria → subcategoria → classificação AUDESP → maior valor mensal.
+  // A classificação entra na chave: juntar por subcategoria só fundiria o
+  // vale-alimentação com o vale-transporte, e o segundo sumiria ao salvar.
+  const porGrupo = new Map<string, Map<string, Map<string, number>>>();
   for (const i of itens) {
     if (!porGrupo.has(i.categoria)) porGrupo.set(i.categoria, new Map());
     const linhas = porGrupo.get(i.categoria)!;
-    const atual = linhas.get(i.subcategoria);
-    linhas.set(i.subcategoria, {
-      valor: Math.max(atual?.valor ?? 0, i.valor),
-      categoria: i.categoriaDespesaTipo ?? atual?.categoria ?? null,
-    });
+    if (!linhas.has(i.subcategoria)) linhas.set(i.subcategoria, new Map());
+    const classes = linhas.get(i.subcategoria)!;
+    const cat = i.categoriaDespesaTipo != null ? String(i.categoriaDespesaTipo) : '';
+    classes.set(cat, Math.max(classes.get(cat) ?? 0, i.valor));
   }
 
   return [...porGrupo.entries()].map(([categoria, linhas]) => ({
     id: novoId(),
     categoria,
-    linhas: [...linhas.entries()].map(([subcategoria, v]) => ({
+    linhas: [...linhas.entries()].map(([subcategoria, classes]) => ({
       id: novoId(),
       subcategoria,
-      valor: v.valor ? v.valor.toFixed(2).replace('.', ',') : '',
-      categoriaDespesa: v.categoria != null ? String(v.categoria) : '',
+      classes: [...classes.entries()].map(([cat, valor]) =>
+        novaClasse(cat, valor ? valor.toFixed(2).replace('.', ',') : ''),
+      ),
     })),
   }));
 }
@@ -139,7 +153,8 @@ export function PlanoDigitado({
   );
   const meses = janela?.meses ?? 12;
 
-  const mensalDe = (l: Linha) => moedaParaNumero(l.valor || '');
+  const mensalDaClasse = (c: Classe) => moedaParaNumero(c.valor || '');
+  const mensalDe = (l: Linha) => l.classes.reduce((s, c) => s + mensalDaClasse(c), 0);
   const totalMensal = grupos.reduce(
     (s, g) => s + g.linhas.reduce((t, l) => t + mensalDe(l), 0),
     0,
@@ -176,6 +191,28 @@ export function PlanoDigitado({
       ),
     );
 
+  const alterarClasse = (gid: string, lid: string, cid: string, parcial: Partial<Classe>) =>
+    setGrupos((gs) =>
+      gs.map((g) =>
+        g.id === gid
+          ? {
+              ...g,
+              linhas: g.linhas.map((l) =>
+                l.id === lid
+                  ? { ...l, classes: l.classes.map((c) => (c.id === cid ? { ...c, ...parcial } : c)) }
+                  : l,
+              ),
+            }
+          : g,
+      ),
+    );
+
+  const acrescentarClasse = (gid: string, l: Linha) =>
+    alterarLinha(gid, l.id, { classes: [...l.classes, novaClasse()] });
+
+  const removerClasse = (gid: string, l: Linha, cid: string) =>
+    alterarLinha(gid, l.id, { classes: l.classes.filter((c) => c.id !== cid) });
+
   /**
    * Troca dois itens de lugar numa lista.
    *
@@ -200,15 +237,16 @@ export function PlanoDigitado({
   async function salvar() {
     setErro(null);
 
+    // Uma linha por classificação: é assim que o servidor grava e o AUDESP lê.
     const linhas = grupos.flatMap((g) =>
-      g.linhas.map((l) => ({
-        categoria: g.categoria.trim(),
-        subcategoria: l.subcategoria.trim(),
-        categoriaDespesaTipo: l.categoriaDespesa
-          ? Number(apenasDigitos(l.categoriaDespesa))
-          : null,
-        valorMensal: mensalDe(l),
-      })),
+      g.linhas.flatMap((l) =>
+        l.classes.map((c) => ({
+          categoria: g.categoria.trim(),
+          subcategoria: l.subcategoria.trim(),
+          categoriaDespesaTipo: c.categoriaDespesa ? Number(apenasDigitos(c.categoriaDespesa)) : null,
+          valorMensal: mensalDaClasse(c),
+        })),
+      ),
     );
 
     // Rubrica sem valor não é gravada — é linha do modelo que a entidade não
@@ -227,6 +265,18 @@ export function PlanoDigitado({
       return setErro(
         `Informe a Categoria de Despesa AUDESP em: ${semCategoria.map((l) => l.subcategoria).join(', ')}.`,
       );
+
+    // A mesma classificação duas vezes na mesma subcategoria é a mesma linha
+    // partida: o servidor recusa, e a tela diz onde antes de enviar.
+    const vistas = new Set<string>();
+    for (const l of comValor) {
+      const k = `${l.categoria}\u0000${l.subcategoria}\u0000${l.categoriaDespesaTipo}`;
+      if (vistas.has(k))
+        return setErro(
+          `"${l.subcategoria}" tem a mesma Categoria de Despesa AUDESP duas vezes. Some os valores numa linha só.`,
+        );
+      vistas.add(k);
+    }
 
     setSalvando(true);
     try {
@@ -370,77 +420,111 @@ export function PlanoDigitado({
                   </td>
                 </tr>,
 
-                ...g.linhas.map((l, li) => {
-                  const mensal = mensalDe(l);
-                  return (
-                    <tr key={l.id} className="hover:bg-ink-50/70 dark:hover:bg-ink-800/30">
-                      <td className="px-3 py-1.5">
-                        <div className="flex items-center gap-2 pl-6">
-                          <span className="shrink-0 text-xs text-ink-400">
-                            {gi + 1}.{li + 1}
-                          </span>
-                          <Input
-                            name={`sub-${l.id}`}
-                            value={l.subcategoria}
-                            onChange={(e) =>
-                              alterarLinha(g.id, l.id, { subcategoria: e.target.value })
-                            }
-                            placeholder="Nome da subcategoria"
+                ...g.linhas.flatMap((l, li) =>
+                  l.classes.map((c, ci) => {
+                    const mensal = mensalDaClasse(c);
+                    const primeira = ci === 0;
+                    return (
+                      <tr key={c.id} className="hover:bg-ink-50/70 dark:hover:bg-ink-800/30">
+                        <td className="px-3 py-1.5">
+                          {primeira ? (
+                            <div className="flex items-center gap-2 pl-6">
+                              <span className="shrink-0 text-xs text-ink-400">
+                                {gi + 1}.{li + 1}
+                              </span>
+                              <Input
+                                name={`sub-${l.id}`}
+                                value={l.subcategoria}
+                                onChange={(e) => alterarLinha(g.id, l.id, { subcategoria: e.target.value })}
+                                placeholder="Nome da subcategoria"
+                              />
+                            </div>
+                          ) : (
+                            // As classificações seguintes repetem o número do
+                            // item, como no AUDESP: é o mesmo 1.2, com outra
+                            // classificação e outro valor.
+                            <div className="flex items-center gap-2 pl-6 text-xs text-ink-400">
+                              <span className="shrink-0">
+                                {gi + 1}.{li + 1}
+                              </span>
+                              <span className="truncate italic">
+                                {l.subcategoria || 'mesma subcategoria'} — outra classificação
+                              </span>
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <SelectDominio
+                            name={`audesp-${c.id}`}
+                            value={apenasDigitos(c.categoriaDespesa)}
+                            onChange={(v) => alterarClasse(g.id, l.id, c.id, { categoriaDespesa: v })}
+                            options={CATEGORIA_DESPESA}
                           />
-                        </div>
-                      </td>
-                      <td className="px-2 py-1.5">
-                        <SelectDominio
-                          name={`audesp-${l.id}`}
-                          value={apenasDigitos(l.categoriaDespesa)}
-                          onChange={(v) => alterarLinha(g.id, l.id, { categoriaDespesa: v })}
-                          options={CATEGORIA_DESPESA}
-                        />
-                      </td>
-                      <td className="px-3 py-1.5">
-                        <Input
-                          name={`valor-${l.id}`}
-                          value={l.valor}
-                          onChange={(e) =>
-                            alterarLinha(g.id, l.id, { valor: mascaraMoeda(e.target.value) })
-                          }
-                          placeholder="0,00"
-                          inputMode="numeric"
-                          className="text-right"
-                        />
-                      </td>
-                      <td className="px-3 py-1.5 text-right tabular-nums text-ink-500 dark:text-ink-400">
-                        {mensal > 0 ? formatarMoeda(mensal * meses) : "—"}
-                      </td>
-                      <td className="px-2 py-1.5">
-                        <div className="flex items-center justify-center gap-0.5">
-                        <Seta
-                          titulo="Subir a subcategoria"
-                          desabilitada={li === 0}
-                          onClick={() => moverLinha(g.id, li, -1)}
-                          children={<ChevronUp className="h-4 w-4" />}
-                        />
-                        <Seta
-                          titulo="Descer a subcategoria"
-                          desabilitada={li === g.linhas.length - 1}
-                          onClick={() => moverLinha(g.id, li, 1)}
-                          children={<ChevronDown className="h-4 w-4" />}
-                        />
-                        <button
-                          type="button"
-                          title="Remover a subcategoria"
-                          onClick={() =>
-                            alterarGrupo(g.id, { linhas: g.linhas.filter((x) => x.id !== l.id) })
-                          }
-                          className="focus-ring rounded-lg p-1.5 text-ink-400 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/10"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                }),
+                        </td>
+                        <td className="px-3 py-1.5">
+                          <Input
+                            name={`valor-${c.id}`}
+                            value={c.valor}
+                            onChange={(e) => alterarClasse(g.id, l.id, c.id, { valor: mascaraMoeda(e.target.value) })}
+                            placeholder="0,00"
+                            inputMode="numeric"
+                            className="text-right"
+                          />
+                        </td>
+                        <td className="px-3 py-1.5 text-right tabular-nums text-ink-500 dark:text-ink-400">
+                          {mensal > 0 ? formatarMoeda(mensal * meses) : '—'}
+                        </td>
+                        <td className="px-2 py-1.5">
+                          {primeira ? (
+                            <div className="flex items-center justify-center gap-0.5">
+                              <Seta
+                                titulo="Subir a subcategoria"
+                                desabilitada={li === 0}
+                                onClick={() => moverLinha(g.id, li, -1)}
+                                children={<ChevronUp className="h-4 w-4" />}
+                              />
+                              <Seta
+                                titulo="Descer a subcategoria"
+                                desabilitada={li === g.linhas.length - 1}
+                                onClick={() => moverLinha(g.id, li, 1)}
+                                children={<ChevronDown className="h-4 w-4" />}
+                              />
+                              <button
+                                type="button"
+                                title="Acrescentar outra Categoria de Despesa AUDESP nesta subcategoria"
+                                aria-label="Acrescentar outra Categoria de Despesa AUDESP nesta subcategoria"
+                                onClick={() => acrescentarClasse(g.id, l)}
+                                className="focus-ring rounded-lg p-1.5 text-ink-400 transition-colors hover:bg-brand-50 hover:text-brand-600 dark:hover:bg-brand-500/10"
+                              >
+                                <Plus className="h-4 w-4" />
+                              </button>
+                              <button
+                                type="button"
+                                title="Remover a subcategoria"
+                                onClick={() => alterarGrupo(g.id, { linhas: g.linhas.filter((x) => x.id !== l.id) })}
+                                className="focus-ring rounded-lg p-1.5 text-ink-400 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/10"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex items-center justify-end">
+                              <button
+                                type="button"
+                                title="Remover esta classificação"
+                                aria-label="Remover esta classificação"
+                                onClick={() => removerClasse(g.id, l, c.id)}
+                                className="focus-ring rounded-lg p-1.5 text-ink-400 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/10"
+                              >
+                                <X className="h-4 w-4" />
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  }),
+                ),
 
                 <tr key={`${g.id}-add`}>
                   <td colSpan={5} className="px-3 pb-2 pl-14">
@@ -450,7 +534,7 @@ export function PlanoDigitado({
                         alterarGrupo(g.id, {
                           linhas: [
                             ...g.linhas,
-                            { id: novoId(), subcategoria: '', valor: '', categoriaDespesa: '' },
+                            novaLinha(),
                           ],
                         })
                       }
@@ -522,7 +606,7 @@ export function PlanoDigitado({
               {
                 id: novoId(),
                 categoria: '',
-                linhas: [{ id: novoId(), subcategoria: '', valor: '', categoriaDespesa: '' }],
+                linhas: [novaLinha()],
               },
             ])
           }
@@ -541,7 +625,9 @@ export function PlanoDigitado({
         As categorias e subcategorias são <strong>suas</strong> — o modelo que abre é apenas o
         arranjo mais comum. Renomeie, acrescente e remova o que precisar; o que o Tribunal
         padroniza é a <strong>Categoria de Despesa AUDESP</strong> da coluna ao lado, não o nome da
-        rubrica. <strong>A ordem também é sua</strong>: use as setas para organizar o quadro como no
+        rubrica. Quando um item tem mais de uma classificação (por exemplo, <em>Benefícios</em> =
+        vale-alimentação + vale-transporte), use o <strong>+</strong> da linha para acrescentar a
+        outra, com o valor dela. <strong>A ordem também é sua</strong>: use as setas para organizar o quadro como no
         plano de trabalho, e é assim que ele volta nas próximas vezes.
       </p>
 

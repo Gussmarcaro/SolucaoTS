@@ -93,7 +93,10 @@ export class PrismaPlanoAplicacaoRepository implements IPlanoAplicacaoRepository
     const linhas = await prisma.planoAplicacaoItem.findMany({
       where: { ajusteId: { in: ajustes.map((a) => a.id) } },
       select: { categoria: true, subcategoria: true, categoriaDespesaTipo: true },
-      distinct: ['categoria', 'subcategoria'],
+      // A classificação AUDESP entra na distinção: uma subcategoria pode ter
+      // mais de uma (Benefícios = vale-alimentação + vale-transporte), e o
+      // recorte de categorias da Despesa perderia a segunda.
+      distinct: ['categoria', 'subcategoria', 'categoriaDespesaTipo'],
       orderBy: [{ ordem: 'asc' }, { categoria: 'asc' }, { subcategoria: 'asc' }],
     });
     return linhas;
