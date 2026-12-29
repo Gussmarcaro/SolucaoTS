@@ -220,12 +220,14 @@ console.log('\nPlano de Aplicação — competências do exercício\n');
   conferir('a frase diz os dois números', explicarPlano(c).includes('12.000.000') && explicarPlano(c).includes('1.500.000'));
 
   conferir('plano igual confere', conferirTotalDoPlano(1_500_000, 1_500_000).confere);
-  conferir(
-    'meio centavo de folga não reprova',
-    conferirTotalDoPlano(1_500_000.004, 1_500_000).confere,
-    'o total sai de somas de Decimal; reprovar por ponto flutuante barraria plano correto',
-  );
-  conferir('um centavo a mais reprova', !conferirTotalDoPlano(1_500_000.01, 1_500_000).confere);
+  // O caso real: R$ 23.202.380,52 contra 23.202.380,49 — o mensal com centavos
+  // não multiplica exato, e não há como acertar pela tela.
+  const arred = conferirTotalDoPlano(23_202_380.52, 23_202_380.49);
+  conferir('três centavos de arredondamento conferem', arred.confere);
+  conferir('e a frase diz que é arredondamento', explicarPlano(arred).includes('arredondamento'));
+  conferir('um real ainda confere', conferirTotalDoPlano(1_500_001, 1_500_000).confere);
+  conferir('um real e um centavo reprova', !conferirTotalDoPlano(1_500_001.01, 1_500_000).confere);
+  conferir('para menos também', !conferirTotalDoPlano(1_499_998.99, 1_500_000).confere);
 
   conferir(
     'plano vazio é SEM_PLANO, não A_MENOR',

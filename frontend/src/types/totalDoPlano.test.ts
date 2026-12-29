@@ -21,11 +21,14 @@ describe('total do plano contra o valor do ajuste', () => {
     expect(conferirTotalDoPlano(1_500_000, 1_500_000).confere).toBe(true);
   });
 
-  it('meio centavo de folga não reprova', () => {
-    // O total sai de somas de Decimal; reprovar por ponto flutuante barraria
-    // plano correto.
-    expect(conferirTotalDoPlano(1_500_000.004, 1_500_000).confere).toBe(true);
-    expect(conferirTotalDoPlano(1_500_000.01, 1_500_000).confere).toBe(false);
+  it('diferença de arredondamento (até R$ 1,00) confere', () => {
+    // O caso real: o mensal com centavos não multiplica exato.
+    const c = conferirTotalDoPlano(23_202_380.52, 23_202_380.49);
+    expect(c.confere).toBe(true);
+    expect(c.diferenca).toBe(0.03);
+    expect(conferirTotalDoPlano(1_500_001, 1_500_000).confere).toBe(true);
+    expect(conferirTotalDoPlano(1_500_001.01, 1_500_000).confere).toBe(false);
+    expect(conferirTotalDoPlano(1_499_998.99, 1_500_000).confere).toBe(false);
   });
 
   it('plano vazio é SEM_PLANO, não A_MENOR', () => {

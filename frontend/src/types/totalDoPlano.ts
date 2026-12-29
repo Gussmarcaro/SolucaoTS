@@ -8,7 +8,8 @@
  * Travado por `totalDoPlano.test.ts`, com os mesmos números do backend.
  */
 
-const FOLGA = 0.005;
+/** Diferença de arredondamento aceita, em reais — o porquê está no core. */
+export const FOLGA_ARREDONDAMENTO = 1;
 
 export type SituacaoPlano = 'CONFERE' | 'SEM_PLANO' | 'A_MENOR' | 'A_MAIOR';
 
@@ -30,7 +31,7 @@ export function conferirTotalDoPlano(totalPlano: number, valorAjuste: number): C
   const situacao: SituacaoPlano =
     total <= 0
       ? 'SEM_PLANO'
-      : Math.abs(diferenca) <= FOLGA
+      : Math.abs(diferenca) <= FOLGA_ARREDONDAMENTO + 0.0001
         ? 'CONFERE'
         : diferenca < 0
           ? 'A_MENOR'

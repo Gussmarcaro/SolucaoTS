@@ -20,8 +20,23 @@
  * declara: ele não diz quanto cabe a 2026 e quanto a 2027.
  */
 
-/** Tolerância da comparação, em reais. */
-const FOLGA = 0.005;
+/**
+ * Tolerância da comparação, em reais: a diferença de **arredondamento**.
+ *
+ * O plano é digitado em valor **mensal**, com centavos, e o servidor o
+ * multiplica pelas competências. Um valor anual que não se divide por doze
+ * (R$ 89.120,05 ÷ 12 = 7.426,670833…) não tem mensal exato: qualquer escolha
+ * erra meio centavo por mês, e o total sai alguns centavos acima ou abaixo do
+ * ajuste — sem que haja como acertar pela tela. Exigir o centavo exato deixava
+ * um aviso permanente que ninguém consegue resolver, e aviso assim ensina a
+ * ignorar o painel.
+ *
+ * Um real cobre o arredondamento de um plano típico (meio centavo × rubricas ×
+ * competências) e continua ordens de grandeza abaixo do erro que esta
+ * conferência existe para pegar — o mensal confundido com o anual, que erra
+ * em milhões.
+ */
+export const FOLGA_ARREDONDAMENTO = 1;
 
 export interface AditivoDeValor {
   valorAcrescido: number | null;
@@ -74,7 +89,7 @@ export function conferirTotalDoPlano(totalPlano: number, valorAjuste: number): C
   const diferenca = Math.round((total - ajuste) * 100) / 100;
 
   const situacao: SituacaoPlano =
-    total <= 0 ? 'SEM_PLANO' : Math.abs(diferenca) <= FOLGA ? 'CONFERE' : diferenca < 0 ? 'A_MENOR' : 'A_MAIOR';
+    total <= 0 ? 'SEM_PLANO' : Math.abs(diferenca) <= FOLGA_ARREDONDAMENTO + 0.0001 ? 'CONFERE' : diferenca < 0 ? 'A_MENOR' : 'A_MAIOR';
 
   return { situacao, totalPlano: total, valorAjuste: ajuste, diferenca, confere: situacao === 'CONFERE' };
 }
@@ -93,7 +108,10 @@ const moeda = (v: number) =>
 export function explicarPlano(c: ConferenciaDoPlano): string {
   switch (c.situacao) {
     case 'CONFERE':
-      return `O Plano de Aplicação soma ${moeda(c.totalPlano)}, igual ao valor do ajuste.`;
+      return c.diferenca === 0
+        ? `O Plano de Aplicação soma ${moeda(c.totalPlano)}, igual ao valor do ajuste.`
+        : `O Plano de Aplicação soma ${moeda(c.totalPlano)} e o ajuste vale ${moeda(c.valorAjuste)} — ` +
+            `diferença de ${moeda(Math.abs(c.diferenca))}, aceita como arredondamento.`;
     case 'SEM_PLANO':
       return `O Plano de Aplicação não foi cadastrado. O ajuste vale ${moeda(c.valorAjuste)}.`;
     case 'A_MENOR':

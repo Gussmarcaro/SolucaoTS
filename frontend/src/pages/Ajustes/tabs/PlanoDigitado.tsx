@@ -595,6 +595,16 @@ export function PlanoDigitado({
         </div>
       )}
 
+      {/* Fecha por arredondamento: o mensal com centavos não multiplica exato. */}
+      {conferencia.situacao === 'CONFERE' && conferencia.diferenca !== 0 && (
+        <p className="text-xs text-ink-500 dark:text-ink-400">
+          O plano soma {formatarMoeda(conferencia.totalPlano)} e o ajuste vale{' '}
+          {formatarMoeda(conferencia.valorAjuste)} — diferença de{' '}
+          {formatarMoeda(Math.abs(conferencia.diferenca))}, aceita como arredondamento dos valores
+          mensais.
+        </p>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Button
           type="button"
