@@ -38,6 +38,10 @@ const Perfil = pagina(() => import('@/pages/Perfil'), 'Perfil');
 
 const Ajustes = pagina(() => import('@/pages/Ajustes'), 'Ajustes');
 const AjusteDetalhe = pagina(() => import('@/pages/Ajustes/AjusteDetalhe'), 'AjusteDetalhe');
+const PlanoAplicacaoDocumento = pagina(
+  () => import('@/pages/Ajustes/PlanoAplicacaoDocumento'),
+  'PlanoAplicacaoDocumento',
+);
 const Entidades = pagina(() => import('@/pages/Entidades'), 'Entidades');
 const EntidadeDetalhe = pagina(() => import('@/pages/Entidades/EntidadeDetalhe'), 'EntidadeDetalhe');
 const Fornecedores = pagina(() => import('@/pages/Fornecedores'), 'Fornecedores');
@@ -179,6 +183,14 @@ export default function App() {
           />
           {/* Documentos gerados para assinatura. Cada um sob a permissão da
               família a que pertence — a mesma que o servidor exige. */}
+          <Route
+            path="/cadastro/ajustes/:id/plano-aplicacao"
+            element={
+              <RequerPermissao recurso="CADASTRO_AJUSTES">
+                <PlanoAplicacaoDocumento />
+              </RequerPermissao>
+            }
+          />
           <Route
             path="/cadastro/ajustes/:id/termo-ciencia"
             element={

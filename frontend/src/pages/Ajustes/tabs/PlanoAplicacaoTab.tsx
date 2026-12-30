@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Loader2, Trash2 } from 'lucide-react';
+import { FileText, Loader2, Trash2 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/Button';
 import { GradeSimples } from '@/components/ui/GradeSimples';
 import type { ColunaDef } from '@/hooks/useResizableColumns';
@@ -38,6 +39,7 @@ export function PlanoAplicacaoTab({
   const [confirmarLimpar, setConfirmarLimpar] = useState(false);
   // Abre em "digitar": é o caminho da maioria, e o CSV fica a um clique.
   const [modo, setModo] = useState<'digitar' | 'importar'>('digitar');
+  const navigate = useNavigate();
 
   useEffect(() => {
     let vivo = true;
@@ -126,10 +128,22 @@ export function PlanoAplicacaoTab({
           {lista.length > 0 ? `${lista.length} item(ns) · total ${formatarMoeda(total)}` : 'Nenhum item importado.'}
         </p>
         {lista.length > 0 && (
-          <Button variant="secondary" size="sm" onClick={() => setConfirmarLimpar(true)}>
-            <Trash2 className="h-4 w-4" />
-            Limpar tudo
-          </Button>
+          <div className="flex items-center gap-2">
+            {/* O documento que vai à prefeitura para validação — no início da
+                parceria e a cada aditamento. */}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => navigate(`/cadastro/ajustes/${ajusteId}/plano-aplicacao`)}
+            >
+              <FileText className="h-4 w-4" />
+              Gerar PDF
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => setConfirmarLimpar(true)}>
+              <Trash2 className="h-4 w-4" />
+              Limpar tudo
+            </Button>
+          </div>
         )}
       </div>
 

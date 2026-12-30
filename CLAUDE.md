@@ -719,6 +719,15 @@ O item 1.2 "Benefícios" é vale-alimentação **e** vale-transporte, e o AUDESP
 - `rubricasDoOrgao` distingue também pela classificação, senão o recorte de categorias da Despesa perderia a segunda. O Cronograma **soma** as classificações do mês antes de tomar o maior mês.
 - Coberto por `tests/planoClassificacoes.test.ts`, sem banco.
 
+### O documento do plano, para a prefeitura validar
+
+Botão **Gerar PDF** na aba do plano → `/cadastro/ajustes/:id/plano-aplicacao` (`PlanoAplicacaoDocumento.tsx`), impresso pelo navegador. É o papel que a entidade gera no início da parceria e a cada aditamento e encaminha à prefeitura, que cadastra o plano no Audesp — por isso traz o que aquela tela pede: rubrica, Categoria de Despesa AUDESP e valor por competência, um quadro por exercício, com subtotal por categoria.
+
+- **Lê o mesmo `/plano-aplicacao` da conferência**, sem consulta própria, e fecha contra o mesmo `valorGlobalEfetivo` com o mesmo `conferirTotalDoPlano` — o papel não pode aprovar um número que o sistema não confere.
+- **Paisagem** (`@page` só enquanto a página está montada): doze competências não cabem em retrato com letra legível.
+- A ordem é a do plano de trabalho (`ordem`); a subcategoria com duas classificações repete o número do item, como na digitação.
+- Assinaturas em branco (entidade e gestor do órgão): são de quem assina na data, não do cadastro.
+
 ### O formulário abria zerado sobre um plano gravado
 
 `PlanoDigitado` semeia o estado no `useState` inicial, **uma vez só**, e era montado antes de o plano chegar da API. A lista chegava depois e o formulário nunca a via: abria com o modelo em branco sobre um plano que estava salvo — e a grade logo abaixo mostrava os valores, o que fazia parecer que o formulário os tinha perdido.
